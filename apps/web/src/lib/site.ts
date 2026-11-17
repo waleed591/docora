@@ -1,0 +1,93 @@
+import {
+  ArrowUpDown, CalendarDays, Crop, Droplets, Eraser, FileImage, FileOutput,
+  FileSearch, FileSpreadsheet, FileText, FileX, GitCompare, Hash,
+  Image as ImageIcon, Info, Languages, Lock, Maximize2, Merge, MessageSquare,
+  Minimize2, Presentation, Receipt, RefreshCw, RotateCw, ScanText, Scissors,
+  ScrollText, Sparkles, Table, Unlock,
+  type LucideIcon,
+} from "lucide-react";
+
+export const SITE = {
+  name: "Docora", // temporary brand name: change here
+  year: 2026,
+  tagline: "Every document task, finished in seconds.",
+  description:
+    "Convert, compress, merge, OCR and chat with your documents. A fast, modern workspace for PDFs, Office files and images.",
+  maxUploadMb: 25,
+};
+
+export type ToolCategory = "PDF tools" | "Convert" | "Image tools" | "OCR" | "AI tools";
+export type ToolStatus = "live" | "soon";
+
+export interface Tool {
+  slug: string;
+  name: string;
+  description: string;
+  icon: LucideIcon;
+  category: ToolCategory;
+  status: ToolStatus; // flip to "live" only when the tool really works end to end
+  popular?: boolean;
+}
+
+const t = (
+  slug: string,
+  name: string,
+  description: string,
+  icon: LucideIcon,
+  category: ToolCategory,
+  popular = false,
+): Tool => ({ slug, name, description, icon, category, popular, status: "soon" });
+
+export const TOOLS: Tool[] = [
+  // PDF tools
+  t("merge-pdf", "Merge PDF", "Combine several PDFs into one file.", Merge, "PDF tools", true),
+  t("split-pdf", "Split PDF", "Separate a PDF into pages or ranges.", Scissors, "PDF tools", true),
+  t("compress-pdf", "Compress PDF", "Reduce file size while keeping quality.", Minimize2, "PDF tools", true),
+  t("rotate-pdf", "Rotate PDF", "Rotate selected or all pages.", RotateCw, "PDF tools"),
+  t("delete-pages", "Delete pages", "Remove pages you don't need.", FileX, "PDF tools"),
+  t("extract-pages", "Extract pages", "Pull specific pages into a new PDF.", FileOutput, "PDF tools"),
+  t("reorder-pages", "Reorder pages", "Drag pages into a new order.", ArrowUpDown, "PDF tools"),
+  t("protect-pdf", "Protect PDF", "Lock a PDF with a password.", Lock, "PDF tools"),
+  t("unlock-pdf", "Unlock PDF", "Remove a password from a PDF you have access to.", Unlock, "PDF tools"),
+  t("watermark-pdf", "Add watermark", "Stamp text or an image on every page.", Droplets, "PDF tools"),
+  t("page-numbers", "Add page numbers", "Number the pages of any PDF.", Hash, "PDF tools"),
+  t("pdf-metadata", "Edit metadata", "Change title, author and keywords.", Info, "PDF tools"),
+
+  // Convert
+  t("pdf-to-word", "PDF to Word", "Turn PDFs into editable Word documents.", FileText, "Convert", true),
+  t("word-to-pdf", "Word to PDF", "Convert .docx files to PDF.", FileText, "Convert"),
+  t("pdf-to-excel", "PDF to Excel", "Pull tables into spreadsheets.", FileSpreadsheet, "Convert"),
+  t("excel-to-pdf", "Excel to PDF", "Convert spreadsheets to PDF.", FileSpreadsheet, "Convert"),
+  t("pdf-to-powerpoint", "PDF to PowerPoint", "Turn pages into slides.", Presentation, "Convert"),
+  t("powerpoint-to-pdf", "PowerPoint to PDF", "Export presentations as PDF.", Presentation, "Convert"),
+  t("pdf-to-jpg", "PDF to JPG", "Render each page as an image.", ImageIcon, "Convert", true),
+  t("jpg-to-pdf", "JPG to PDF", "Combine images into one PDF.", FileImage, "Convert", true),
+  t("pdf-to-png", "PDF to PNG", "Export pages as lossless PNGs.", ImageIcon, "Convert"),
+  t("png-to-pdf", "PNG to PDF", "Turn PNG images into a PDF.", FileImage, "Convert"),
+
+  // Image tools
+  t("jpg-to-png", "JPG to PNG", "Convert JPG images to PNG.", RefreshCw, "Image tools"),
+  t("png-to-jpg", "PNG to JPG", "Convert PNG images to JPG.", RefreshCw, "Image tools"),
+  t("webp-convert", "WebP converter", "Convert to and from WebP.", RefreshCw, "Image tools"),
+  t("compress-image", "Compress image", "Shrink images with minimal quality loss.", Minimize2, "Image tools"),
+  t("resize-image", "Resize image", "Set exact dimensions or a percentage.", Maximize2, "Image tools"),
+  t("crop-image", "Crop image", "Trim an image to the area you need.", Crop, "Image tools"),
+  t("remove-background", "Remove background", "Cut out the subject of a photo.", Eraser, "Image tools"),
+
+  // OCR
+  t("ocr-pdf", "OCR PDF", "Recognise text in scanned PDFs.", ScanText, "OCR", true),
+  t("image-to-text", "Image to text", "Extract text from photos and screenshots.", ScanText, "OCR"),
+  t("searchable-pdf", "Searchable PDF", "Make scanned PDFs selectable and searchable.", FileSearch, "OCR"),
+  t("extract-tables", "Extract tables", "Detect tables and export them.", Table, "OCR"),
+
+  // AI tools
+  t("chat-with-pdf", "Chat with PDF", "Ask questions and get answers from your document.", MessageSquare, "AI tools", true),
+  t("summarise-pdf", "AI summariser", "Get the key points of long documents.", Sparkles, "AI tools"),
+  t("extract-invoice", "Invoice extraction", "Pull supplier, totals and line items.", Receipt, "AI tools"),
+  t("extract-contract", "Contract extraction", "Find parties, terms and obligations.", ScrollText, "AI tools"),
+  t("compare-documents", "Compare documents", "See what changed between two versions.", GitCompare, "AI tools"),
+  t("translate-document", "Translate document", "Translate document text.", Languages, "AI tools"),
+  t("key-dates", "Dates and figures", "Surface important dates, amounts and names.", CalendarDays, "AI tools"),
+];
+
+export const CATEGORIES: ToolCategory[] = ["PDF tools", "Convert", "Image tools", "OCR", "AI tools"];
