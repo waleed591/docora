@@ -38,7 +38,7 @@ const t = (
   popular = false,
 ): Tool => ({ slug, name, description, icon, category, popular, status: "soon" });
 
-export const TOOLS: Tool[] = [
+const ALL_TOOLS: Tool[] = [
   // PDF tools
   t("merge-pdf", "Merge PDF", "Combine several PDFs into one file.", Merge, "PDF tools", true),
   t("split-pdf", "Split PDF", "Separate a PDF into pages or ranges.", Scissors, "PDF tools", true),
@@ -89,5 +89,11 @@ export const TOOLS: Tool[] = [
   t("translate-document", "Translate document", "Translate document text.", Languages, "AI tools"),
   t("key-dates", "Dates and figures", "Surface important dates, amounts and names.", CalendarDays, "AI tools"),
 ];
+// A tool is flipped to "live" here only after it works end to end on real files.
+const LIVE_SLUGS = new Set(["merge-pdf"]);
+
+export const TOOLS: Tool[] = ALL_TOOLS.map((tool) =>
+  LIVE_SLUGS.has(tool.slug) ? { ...tool, status: "live" as const } : tool,
+);
 
 export const CATEGORIES: ToolCategory[] = ["PDF tools", "Convert", "Image tools", "OCR", "AI tools"];

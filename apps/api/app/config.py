@@ -13,8 +13,13 @@ class Settings(BaseSettings):
     environment: str = "development"
     cors_origins: str = "http://localhost:3000"
     data_dir: Path = Path("./data")
-    max_upload_mb: int = 25
     ai_provider: str = "mock"
+
+    # Upload and processing limits
+    max_upload_mb: int = 25
+    max_pdf_pages: int = 500
+    max_total_pages: int = 1000
+    file_ttl_minutes: int = 60
 
     @property
     def cors_origin_list(self) -> list[str]:
