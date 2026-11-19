@@ -1,15 +1,18 @@
 import io
+import logging
 import zipfile
 from pathlib import Path
 
+from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
 from app.core.errors import AppError
-import logging
 
 logger = logging.getLogger("docora.pdf")
 
+# JPEG quality and the longest image side (in pixels) allowed at each level.
 COMPRESSION_LEVELS = {"low": 85, "recommended": 65, "strong": 40}
+MAX_IMAGE_SIDE = {"low": 2400, "recommended": 1600, "strong": 1200}
 MAX_IMAGE_PIXELS = 40_000_000  # skip huge images instead of decoding them into memory
 
 
@@ -118,9 +121,40 @@ def split_pdf(input_path: Path, ranges: list[tuple[int, int]], output_path: Path
         raise AppError("split_failed", "This file couldn't be split. It may be damaged.", 422) from exc
 
 
+def _recompress_image(image, quality: int, max_side: int) -> None:
+    """Downscale and recompress one embedded image, only if that makes it smaller."""
+    ref = getattr(image, "indirect_reference", None)
+    if ref is None:
+        return  # inline images can't be replaced safely
+    meta = ref.get_object()
+    if "/SMask" in meta or "/Mask" in meta:
+        return  # replacing would drop transparency
+    if int(meta.get("/Width", 0)) * int(meta.get("/Height", 0)) > MAX_IMAGE_PIXELS:
+        return
+
+    pil = image.image
+    if pil.mode not in ("RGB", "L"):
+        return  # CMYK, palette and transparent images are left untouched
+
+    longest = max(pil.size)
+    if longest > max_side:
+        scale = max_side / longest
+        new_size = (max(1, round(pil.width * scale)), max(1, round(pil.height * scale)))
+        pil = pil.resize(new_size, Image.Resampling.LANCZOS)
+
+    original_size = len(getattr(meta, "_data", b"") or b"")
+    candidate = io.BytesIO()
+    pil.save(candidate, "JPEG", quality=quality, optimize=True)
+    if original_size and candidate.tell() >= original_size * 0.95:
+        return  # no real saving, so keep the original
+
+    image.replace(pil, quality=quality)
+
+
 def compress_pdf(input_path: Path, output_path: Path, level: str) -> int:
-    """Recompress images and tidy the file structure. Returns the output size in bytes."""
+    """Downscale and recompress images and tidy the structure. Returns the output size in bytes."""
     quality = COMPRESSION_LEVELS[level]
+    max_side = MAX_IMAGE_SIDE[level]
     try:
         writer = PdfWriter(clone_from=str(input_path))
         for page in writer.pages:
@@ -130,18 +164,9 @@ def compress_pdf(input_path: Path, output_path: Path, level: str) -> int:
                 pass  # leave this page's content as it is
             for image in page.images:
                 try:
-                    ref = getattr(image, "indirect_reference", None)
-                    if ref is not None:
-                        meta = ref.get_object()
-                        pixels = int(meta.get("/Width", 0)) * int(meta.get("/Height", 0))
-                        if pixels > MAX_IMAGE_PIXELS:
-                            continue
-                    pil = image.image
-                    if pil.mode not in ("RGB", "L"):
-                        continue  # CMYK, palette and transparent images are left untouched
-                    image.replace(pil, quality=quality)
+                    _recompress_image(image, quality, max_side)
                 except Exception:
-                    continue  # never fail the whole file over one awkward image
+                    logger.warning("Skipped an image during compression", exc_info=True)
         writer.compress_identical_objects(remove_duplicates=True, remove_unreferenced=True)
         with open(output_path, "wb") as handle:
             writer.write(handle)
