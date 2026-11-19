@@ -1,14 +1,16 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState } from "react";
-import { AlertCircle, FileText, Upload, X } from "lucide-react";
+import { AlertCircle, ArrowRight, FileText, Upload, X } from "lucide-react";
+import { setHandoff } from "@/lib/handoff";
+import { isOffice, kindOf, suggestTools } from "@/lib/suggest";
 import { formatBytes } from "@/lib/format";
 import { SITE } from "@/lib/site";
 import { cn } from "@/lib/cn";
 
-const ACCEPTED_EXTENSIONS = [
-  ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".jpg", ".jpeg", ".png", ".webp",
-];
+const ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp";
+const MAX_FILES = 20;
 
 interface PickedFile {
   id: number;
@@ -17,9 +19,10 @@ interface PickedFile {
 }
 
 function validate(file: File): string | null {
-  const dot = file.name.lastIndexOf(".");
-  const ext = dot >= 0 ? file.name.slice(dot).toLowerCase() : "";
-  if (!ACCEPTED_EXTENSIONS.includes(ext)) return "This file type isn't supported.";
+  if (isOffice(file)) {
+    return "Word, Excel and PowerPoint files aren't supported yet. Conversion is coming soon.";
+  }
+  if (!kindOf(file)) return "This file type isn't supported.";
   if (file.size === 0) return "This file is empty.";
   if (file.size > SITE.maxUploadMb * 1024 * 1024) return `Larger than the ${SITE.maxUploadMb} MB limit.`;
   return null;
@@ -30,9 +33,13 @@ export function UploadZone() {
   const nextId = useRef(1);
   const [files, setFiles] = useState<PickedFile[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   function addFiles(list: FileList | File[]) {
-    const picked = Array.from(list).map((file) => ({
+    const incoming = Array.from(list);
+    const room = Math.max(0, MAX_FILES - files.length);
+    setNotice(incoming.length > room ? `Only ${MAX_FILES} files can be added at a time.` : null);
+    const picked = incoming.slice(0, room).map((file) => ({
       id: nextId.current++,
       file,
       error: validate(file),
@@ -44,7 +51,8 @@ export function UploadZone() {
     inputRef.current?.click();
   }
 
-  const validCount = files.filter((f) => !f.error).length;
+  const valid = files.filter((f) => !f.error).map((f) => f.file);
+  const suggestion = suggestTools(valid);
 
   return (
     <div className="w-full">
@@ -94,14 +102,14 @@ export function UploadZone() {
           or <span className="font-medium text-accent-text underline underline-offset-4">browse your computer</span>
         </p>
         <p className="mt-4 text-xs text-muted">
-          PDF, Word, Excel, PowerPoint, JPG, PNG, WebP · up to {SITE.maxUploadMb} MB per file
+          PDF, JPG, PNG, WebP · up to {SITE.maxUploadMb} MB per file
         </p>
         <input
           ref={inputRef}
           type="file"
           multiple
           hidden
-          accept={ACCEPTED_EXTENSIONS.join(",")}
+          accept={ACCEPT}
           onChange={(e) => {
             if (e.target.files?.length) addFiles(e.target.files);
             e.target.value = "";
@@ -110,44 +118,93 @@ export function UploadZone() {
       </div>
 
       <div aria-live="polite" className="mt-4">
+        {notice && <p className="mb-3 text-sm text-muted">{notice}</p>}
+
         {files.length > 0 && (
-          <ul className="space-y-2 text-left">
-            {files.map(({ id, file, error }) => (
-              <li
-                key={id}
-                className={cn(
-                  "flex items-center gap-3 rounded-xl border bg-surface px-4 py-3 text-sm",
-                  error ? "border-red-500/40" : "border-border",
-                )}
-              >
-                {error ? (
-                  <AlertCircle className="h-5 w-5 shrink-0 text-red-500" aria-hidden />
-                ) : (
-                  <FileText className="h-5 w-5 shrink-0 text-accent-text" aria-hidden />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium">{file.name}</p>
-                  <p className={cn("text-xs", error ? "text-red-600 dark:text-red-400" : "text-muted")}>
-                    {error ?? formatBytes(file.size)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setFiles((prev) => prev.filter((f) => f.id !== id))}
-                  aria-label={`Remove ${file.name}`}
-                  className="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-foreground"
+          <>
+            <ul className="space-y-2 text-left">
+              {files.map(({ id, file, error }) => (
+                <li
+                  key={id}
+                  className={cn(
+                    "flex items-center gap-3 rounded-xl border bg-surface px-4 py-3 text-sm",
+                    error ? "border-red-500/40" : "border-border",
+                  )}
                 >
-                  <X className="h-4 w-4" aria-hidden />
-                </button>
-              </li>
-            ))}
-          </ul>
+                  {error ? (
+                    <AlertCircle className="h-5 w-5 shrink-0 text-red-500" aria-hidden />
+                  ) : (
+                    <FileText className="h-5 w-5 shrink-0 text-accent-text" aria-hidden />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{file.name}</p>
+                    <p className={cn("text-xs", error ? "text-red-600 dark:text-red-400" : "text-muted")}>
+                      {error ?? formatBytes(file.size)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFiles((prev) => prev.filter((f) => f.id !== id))}
+                    aria-label={`Remove ${file.name}`}
+                    className="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-2 hover:text-foreground"
+                  >
+                    <X className="h-4 w-4" aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-2 text-right">
+              <button
+                type="button"
+                onClick={() => {
+                  setFiles([]);
+                  setNotice(null);
+                }}
+                className="text-sm text-muted underline underline-offset-4 hover:text-foreground"
+              >
+                Clear all
+              </button>
+            </div>
+          </>
         )}
-        {validCount > 0 && (
-          <p className="mt-3 text-sm text-muted">
-            {validCount} file{validCount === 1 ? "" : "s"} ready. Processing tools unlock in the next build phase;
-            for now your files stay in this browser tab and are not uploaded anywhere.
-          </p>
+
+        {valid.length > 0 && (
+          <div className="mt-6 text-left">
+            <h2 className="text-base font-semibold">What would you like to do?</h2>
+            {suggestion.note && <p className="mt-1 text-sm text-muted">{suggestion.note}</p>}
+
+            {suggestion.tools.length > 0 && (
+              <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+                {suggestion.tools.map((tool) => {
+                  const Icon = tool.icon;
+                  const href = `/tools/${tool.slug}`;
+                  return (
+                    <li key={tool.slug}>
+                      <Link
+                        href={href}
+                        onClick={() => setHandoff(href, valid)}
+                        className="group flex h-full items-start gap-3 rounded-xl border border-border bg-surface p-4 shadow-card transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/50 hover:shadow-pop"
+                      >
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-text">
+                          <Icon className="h-[18px] w-[18px]" aria-hidden />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-medium">{tool.name}</span>
+                          <span className="mt-0.5 block text-xs leading-relaxed text-muted">{tool.description}</span>
+                        </span>
+                        <ArrowRight
+                          className="mt-1 h-4 w-4 shrink-0 text-muted transition-transform group-hover:translate-x-0.5"
+                          aria-hidden
+                        />
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <p className="mt-3 text-xs text-muted">Nothing is uploaded until you open a tool.</p>
+          </div>
         )}
       </div>
     </div>

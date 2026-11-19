@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, FileText, Loader2, Upload, X } from "lucide-react";
+import { useHandoff } from "@/hooks/useHandoff";
 import { uploadFile, type UploadedFile } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -58,6 +59,11 @@ export function SingleFileUpload({
         );
       });
   }
+
+  // A file chosen on the homepage arrives here already selected.
+  useHandoff((files) => {
+    if (files[0]) pick(files[0]);
+  });
 
   function clear() {
     controller.current?.abort();

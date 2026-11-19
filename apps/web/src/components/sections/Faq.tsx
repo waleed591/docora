@@ -5,23 +5,27 @@ import { SectionHeading } from "@/components/ui/SectionHeading";
 const FAQS = [
   {
     q: "Which tools work right now?",
-    a: "This is a preview build. Every tool is labelled \"Coming soon\" until it has been implemented and tested on real files. Core PDF tools arrive first, followed by Office conversions, OCR and AI.",
+    a: "This is a preview build. Tools without a \"Coming soon\" label work today: PDF tools (merge, split, compress, rotate, page tools, watermark, passwords and metadata) and image conversion. Office conversion, OCR and AI tools are still being built.",
   },
   {
-    q: "Are my files uploaded when I drop them on the page?",
-    a: "Not yet. In this build, selecting a file only checks its name, type and size inside your browser. Nothing is sent anywhere.",
+    q: "What happens when I drop a file on the homepage?",
+    a: "The file is checked in your browser and you're shown the tools that fit it. Nothing is uploaded until you open a tool, and nothing is processed until you press that tool's action button.",
   },
   {
-    q: "How will you handle my documents once tools are live?",
-    a: "Uploads are intended to be temporary: stored only as long as needed to process them, then automatically deleted. Full details will be in the privacy policy before launch.",
+    q: "How are my documents handled?",
+    a: "Uploads and results are temporary and are deleted automatically after a short time. A full privacy policy will be published before launch.",
   },
   {
     q: "Will the AI assistant read my documents?",
-    a: "Only if you choose to use it. You'll be told before any document content is sent to an AI provider, and answers are drawn from the document itself.",
+    a: "The AI assistant isn't available yet. When it launches, document content will only be sent to an AI provider with your explicit consent, and its answers will be drawn from the document itself.",
   },
   {
     q: "Is there a free plan?",
-    a: "Yes. The free plan covers basic tools with daily limits and smaller files. Paid plans add higher limits, batch processing and advanced AI and OCR, but payments are not enabled yet.",
+    a: "That's the plan, but pricing in this preview is a placeholder. Payments, daily limits and paid features are not enabled yet.",
+  },
+  {
+    q: "Can you unlock any PDF?",
+    a: "No. The Unlock tool removes a password that you provide, for a document you're allowed to open. It doesn't guess or crack passwords.",
   },
 ];
 

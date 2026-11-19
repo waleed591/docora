@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowDown, ArrowUp, FileText, Loader2, Plus, X } from "lucide-react";
+import { useHandoff } from "@/hooks/useHandoff";
 import { uploadFile, type UploadedFile } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -79,6 +80,9 @@ export function MultiFileUpload({ onChange, accept, prompt, reorderable = false,
         .finally(() => controllers.current.delete(key));
     }
   }
+
+  // Files chosen on the homepage arrive here already selected.
+  useHandoff((files) => addFiles(files));
 
   function remove(key: number) {
     controllers.current.get(key)?.abort();

@@ -48,14 +48,11 @@ Last updated at the end of Phase 2.
 
 ## Homepage copy to reconcile before any public launch
 
-Some homepage text describes the intended product and is not fully true yet:
-
-- **"Isolated processing"** (Security section): documents are currently processed inside the main API process. There is
-  no sandbox or separate worker. Either build real isolation or reword the claim.
-- **"Abuse protection"**: size and page limits exist, but there is no rate limiting yet.
-- **Pricing**: all prices and limits are placeholders. Payments are disabled.
-- **Upload box in the hero**: it validates files in the browser only and is not connected to any tool.
-- **Privacy policy and terms**: not written. They are required before launch (GDPR-conscious operation).
+- **Security section:** each item is now marked Built, In progress or Planned. Keep it in step with the code, for
+  example update "Isolated processing" once separate workers exist.
+- **Pricing:** all prices and limits are placeholders, and the plans list features that are not built yet (OCR, AI,
+  batch, teams). Payments are disabled.
+- **Privacy policy and terms:** not written. They are required before launch.
 
 ## Before deploying publicly (minimum)
 
