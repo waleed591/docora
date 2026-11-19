@@ -90,7 +90,11 @@ const ALL_TOOLS: Tool[] = [
   t("key-dates", "Dates and figures", "Surface important dates, amounts and names.", CalendarDays, "AI tools"),
 ];
 // A tool is flipped to "live" here only after it works end to end on real files.
-const LIVE_SLUGS = new Set(["merge-pdf", "split-pdf", "compress-pdf"]);
+const LIVE_SLUGS = new Set([
+  "merge-pdf", "split-pdf", "compress-pdf",
+  "pdf-to-jpg", "pdf-to-png", "jpg-to-pdf", "png-to-pdf",
+  "jpg-to-png", "png-to-jpg", "webp-convert",
+]);
 
 export const TOOLS: Tool[] = ALL_TOOLS.map((tool) =>
   LIVE_SLUGS.has(tool.slug) ? { ...tool, status: "live" as const } : tool,

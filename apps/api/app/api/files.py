@@ -6,6 +6,7 @@ from app.core.errors import AppError
 from app.core.filetypes import ALLOWED_KINDS, sniff
 from app.core.names import safe_filename
 from app.deps import get_storage
+from app.engines.images import inspect_image
 from app.engines.pdf import inspect_pdf
 from app.schemas import FileInfo
 from app.storage.local import LocalStorage
@@ -53,6 +54,8 @@ async def upload_file(
         pages = None
         if kind == "pdf":
             pages = await run_in_threadpool(inspect_pdf, path, settings.max_pdf_pages)
+        else:
+            await run_in_threadpool(inspect_image, path)
     except Exception:
         path.unlink(missing_ok=True)
         raise

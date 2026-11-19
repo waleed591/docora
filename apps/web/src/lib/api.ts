@@ -23,7 +23,7 @@ export interface JobInfo {
   error_code: string | null;
   error_message: string | null;
   result_name: string | null;
-    result_size: number | null;
+  result_size: number | null;
   download_url: string | null;
 }
 
@@ -78,30 +78,52 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export function startMerge(fileIds: string[]): Promise<JobInfo> {
-  return request<JobInfo>("/api/tools/merge-pdf", {
+function postJson(path: string, payload: unknown): Promise<JobInfo> {
+  return request<JobInfo>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ file_ids: fileIds }),
+    body: JSON.stringify(payload),
   });
 }
 
 export function getJob(jobId: string): Promise<JobInfo> {
   return request<JobInfo>(`/api/jobs/${jobId}`);
 }
-export function startSplit(fileId: string, mode: "ranges" | "each", ranges: string): Promise<JobInfo> {
-  return request<JobInfo>("/api/tools/split-pdf", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ file_id: fileId, mode, ranges: mode === "ranges" ? ranges : null }),
-  });
+
+export function startMerge(fileIds: string[]): Promise<JobInfo> {
+  return postJson("/api/tools/merge-pdf", { file_ids: fileIds });
 }
+
+export function startSplit(fileId: string, mode: "ranges" | "each", ranges: string): Promise<JobInfo> {
+  return postJson("/api/tools/split-pdf", { file_id: fileId, mode, ranges: mode === "ranges" ? ranges : null });
+}
+
 export type CompressLevel = "low" | "recommended" | "strong";
 
 export function startCompress(fileId: string, level: CompressLevel): Promise<JobInfo> {
-  return request<JobInfo>("/api/tools/compress-pdf", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ file_id: fileId, level }),
+  return postJson("/api/tools/compress-pdf", { file_id: fileId, level });
+}
+
+export function startPdfToImages(
+  fileId: string,
+  format: "jpg" | "png",
+  dpi: number,
+  pages: string,
+): Promise<JobInfo> {
+  return postJson("/api/tools/pdf-to-images", {
+    file_id: fileId,
+    format,
+    dpi,
+    pages: pages.trim() ? pages : null,
   });
+}
+
+export function startImagesToPdf(fileIds: string[], pageSize: "image" | "a4"): Promise<JobInfo> {
+  return postJson("/api/tools/images-to-pdf", { file_ids: fileIds, page_size: pageSize });
+}
+
+export type ImageTarget = "jpeg" | "png" | "webp";
+
+export function startConvertImages(fileIds: string[], target: ImageTarget, quality: number): Promise<JobInfo> {
+  return postJson("/api/tools/convert-image", { file_ids: fileIds, target, quality });
 }
