@@ -88,3 +88,10 @@ export function startMerge(fileIds: string[]): Promise<JobInfo> {
 export function getJob(jobId: string): Promise<JobInfo> {
   return request<JobInfo>(`/api/jobs/${jobId}`);
 }
+export function startSplit(fileId: string, mode: "ranges" | "each", ranges: string): Promise<JobInfo> {
+  return request<JobInfo>("/api/tools/split-pdf", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ file_id: fileId, mode, ranges: mode === "ranges" ? ranges : null }),
+  });
+}

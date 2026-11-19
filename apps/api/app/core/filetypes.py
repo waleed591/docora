@@ -7,6 +7,7 @@ MIME_TYPES = {
     "png": "image/png",
     "jpeg": "image/jpeg",
     "webp": "image/webp",
+    "zip": "application/zip",
 }
 
 

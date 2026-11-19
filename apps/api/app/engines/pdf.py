@@ -1,3 +1,5 @@
+import io
+import zipfile
 from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
@@ -43,3 +45,68 @@ def merge_pdfs(inputs: list[Path], output: Path) -> int:
             422,
         ) from exc
     return len(writer.pages)
+
+
+def parse_ranges(spec: str, total_pages: int, max_parts: int = 100) -> list[tuple[int, int]]:
+    """Parse text like '1-3, 5, 8-10' into inclusive (start, end) page ranges."""
+    parts = [p.strip() for p in spec.split(",") if p.strip()]
+    if not parts:
+        raise AppError("invalid_range", "Enter at least one page or range, for example 1-3, 5.", 400)
+    if len(parts) > max_parts:
+        raise AppError("invalid_range", f"Please use at most {max_parts} ranges.", 400)
+
+    ranges: list[tuple[int, int]] = []
+    for part in parts:
+        pieces = [x.strip() for x in part.split("-")]
+        try:
+            if len(pieces) == 1:
+                start = end = int(pieces[0])
+            elif len(pieces) == 2:
+                start, end = int(pieces[0]), int(pieces[1])
+            else:
+                raise ValueError
+        except ValueError:
+            raise AppError("invalid_range", f"\u201c{part}\u201d isn't a valid page or range.", 400) from None
+
+        if end < start:
+            raise AppError("invalid_range", f"\u201c{part}\u201d goes backwards. Put the lower page first.", 400)
+        if start < 1 or end > total_pages:
+            raise AppError(
+                "invalid_range",
+                f"\u201c{part}\u201d is outside this document, which has {total_pages} pages.",
+                400,
+            )
+        ranges.append((start, end))
+    return ranges
+
+
+def split_pdf(input_path: Path, ranges: list[tuple[int, int]], output_path: Path) -> tuple[str, int]:
+    """Write each range as its own PDF.
+
+    One range produces a PDF; several are bundled into a ZIP.
+    Returns (kind, number_of_parts).
+    """
+    try:
+        reader = PdfReader(str(input_path))
+        parts: list[tuple[str, bytes]] = []
+        for index, (start, end) in enumerate(ranges, start=1):
+            writer = PdfWriter()
+            for number in range(start - 1, end):
+                writer.add_page(reader.pages[number])
+            buffer = io.BytesIO()
+            writer.write(buffer)
+            label = f"page-{start}" if start == end else f"pages-{start}-{end}"
+            parts.append((f"part-{index}_{label}.pdf", buffer.getvalue()))
+
+        if len(parts) == 1:
+            output_path.write_bytes(parts[0][1])
+            return "pdf", 1
+
+        with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, data in parts:
+                archive.writestr(name, data)
+        return "zip", len(parts)
+    except AppError:
+        raise
+    except Exception as exc:
+        raise AppError("split_failed", "This file couldn't be split. It may be damaged.", 422) from exc

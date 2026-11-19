@@ -1,10 +1,12 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.config import Settings, get_settings
 from app.core.errors import AppError
 from app.deps import get_job_manager, get_storage
-from app.engines.pdf import merge_pdfs
+from app.engines.pdf import merge_pdfs, parse_ranges, split_pdf
 from app.jobs.manager import JobManager
 from app.schemas import JobInfo, job_to_info
 from app.storage.local import LocalStorage, StoredFile
@@ -14,6 +16,12 @@ router = APIRouter(prefix="/api/tools", tags=["tools"])
 
 class MergeRequest(BaseModel):
     file_ids: list[str] = Field(min_length=2, max_length=20)
+
+
+class SplitRequest(BaseModel):
+    file_id: str
+    mode: Literal["ranges", "each"]
+    ranges: str | None = Field(default=None, max_length=200)
 
 
 @router.post("/merge-pdf", response_model=JobInfo, status_code=202)
@@ -57,3 +65,42 @@ def merge_pdf(
         )
 
     return job_to_info(jobs.submit("merge-pdf", work))
+
+
+@router.post("/split-pdf", response_model=JobInfo, status_code=202)
+def split_pdf_route(
+    body: SplitRequest,
+    storage: LocalStorage = Depends(get_storage),
+    jobs: JobManager = Depends(get_job_manager),
+) -> JobInfo:
+    source = storage.get("uploads", body.file_id)
+    if source.kind != "pdf":
+        raise AppError("wrong_file_type", f"\u201c{source.name}\u201d is not a PDF.", 400)
+
+    total = source.pages or 0
+    if body.mode == "each":
+        ranges = [(n, n) for n in range(1, total + 1)]
+    else:
+        if not body.ranges or not body.ranges.strip():
+            raise AppError("invalid_range", "Enter at least one page or range, for example 1-3, 5.", 400)
+        ranges = parse_ranges(body.ranges, total)
+
+    input_path = storage.data_path("uploads", source.id)
+
+    def work() -> StoredFile:
+        out_id = storage.new_id()
+        out_path = storage.data_path("results", out_id)
+        try:
+            kind, _count = split_pdf(input_path, ranges, out_path)
+        except Exception:
+            out_path.unlink(missing_ok=True)
+            raise
+        return storage.commit(
+            "results",
+            out_id,
+            name="pages.pdf" if kind == "pdf" else "split.zip",
+            size=out_path.stat().st_size,
+            kind=kind,
+        )
+
+    return job_to_info(jobs.submit("split-pdf", work))
