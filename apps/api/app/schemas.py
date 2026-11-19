@@ -18,6 +18,7 @@ class JobInfo(BaseModel):
     error_code: str | None = None
     error_message: str | None = None
     result_name: str | None = None
+    result_size: int | None = None
     download_url: str | None = None
 
 

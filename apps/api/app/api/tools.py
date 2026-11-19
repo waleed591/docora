@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends
@@ -6,7 +7,7 @@ from pydantic import BaseModel, Field
 from app.config import Settings, get_settings
 from app.core.errors import AppError
 from app.deps import get_job_manager, get_storage
-from app.engines.pdf import merge_pdfs, parse_ranges, split_pdf
+from app.engines.pdf import compress_pdf, merge_pdfs, parse_ranges, split_pdf
 from app.jobs.manager import JobManager
 from app.schemas import JobInfo, job_to_info
 from app.storage.local import LocalStorage, StoredFile
@@ -22,6 +23,11 @@ class SplitRequest(BaseModel):
     file_id: str
     mode: Literal["ranges", "each"]
     ranges: str | None = Field(default=None, max_length=200)
+
+
+class CompressRequest(BaseModel):
+    file_id: str
+    level: Literal["low", "recommended", "strong"] = "recommended"
 
 
 @router.post("/merge-pdf", response_model=JobInfo, status_code=202)
@@ -104,3 +110,39 @@ def split_pdf_route(
         )
 
     return job_to_info(jobs.submit("split-pdf", work))
+
+
+@router.post("/compress-pdf", response_model=JobInfo, status_code=202)
+def compress_pdf_route(
+    body: CompressRequest,
+    storage: LocalStorage = Depends(get_storage),
+    jobs: JobManager = Depends(get_job_manager),
+) -> JobInfo:
+    source = storage.get("uploads", body.file_id)
+    if source.kind != "pdf":
+        raise AppError("wrong_file_type", f"\u201c{source.name}\u201d is not a PDF.", 400)
+
+    input_path = storage.data_path("uploads", source.id)
+    original_size = input_path.stat().st_size
+    out_name = f"{Path(source.name).stem}-compressed.pdf"
+
+    def work() -> StoredFile:
+        out_id = storage.new_id()
+        out_path = storage.data_path("results", out_id)
+        try:
+            new_size = compress_pdf(input_path, out_path, body.level)
+            if new_size >= original_size:
+                raise AppError(
+                    "already_optimised",
+                    "This PDF is already well optimised, so we couldn't make it smaller. "
+                    "Try the Maximum level, or keep the original.",
+                    422,
+                )
+        except Exception:
+            out_path.unlink(missing_ok=True)
+            raise
+        return storage.commit(
+            "results", out_id, name=out_name, size=new_size, kind="pdf", pages=source.pages
+        )
+
+    return job_to_info(jobs.submit("compress-pdf", work))

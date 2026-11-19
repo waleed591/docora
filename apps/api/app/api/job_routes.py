@@ -12,8 +12,19 @@ router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
 
 @router.get("/{job_id}", response_model=JobInfo)
-def job_status(job_id: str, jobs: JobManager = Depends(get_job_manager)) -> JobInfo:
-    return job_to_info(jobs.get(job_id))
+def job_status(
+    job_id: str,
+    jobs: JobManager = Depends(get_job_manager),
+    storage: LocalStorage = Depends(get_storage),
+) -> JobInfo:
+    job = jobs.get(job_id)
+    info = job_to_info(job)
+    if job.result_file_id:
+        try:
+            info.result_size = storage.get("results", job.result_file_id).size
+        except AppError:
+            pass  # the result has already expired
+    return info
 
 
 @router.get("/{job_id}/download")

@@ -5,6 +5,12 @@ from pathlib import Path
 from pypdf import PdfReader, PdfWriter
 
 from app.core.errors import AppError
+import logging
+
+logger = logging.getLogger("docora.pdf")
+
+COMPRESSION_LEVELS = {"low": 85, "recommended": 65, "strong": 40}
+MAX_IMAGE_PIXELS = 40_000_000  # skip huge images instead of decoding them into memory
 
 
 def inspect_pdf(path: Path, max_pages: int) -> int:
@@ -110,3 +116,38 @@ def split_pdf(input_path: Path, ranges: list[tuple[int, int]], output_path: Path
         raise
     except Exception as exc:
         raise AppError("split_failed", "This file couldn't be split. It may be damaged.", 422) from exc
+
+
+def compress_pdf(input_path: Path, output_path: Path, level: str) -> int:
+    """Recompress images and tidy the file structure. Returns the output size in bytes."""
+    quality = COMPRESSION_LEVELS[level]
+    try:
+        writer = PdfWriter(clone_from=str(input_path))
+        for page in writer.pages:
+            try:
+                page.compress_content_streams()
+            except Exception:
+                pass  # leave this page's content as it is
+            for image in page.images:
+                try:
+                    ref = getattr(image, "indirect_reference", None)
+                    if ref is not None:
+                        meta = ref.get_object()
+                        pixels = int(meta.get("/Width", 0)) * int(meta.get("/Height", 0))
+                        if pixels > MAX_IMAGE_PIXELS:
+                            continue
+                    pil = image.image
+                    if pil.mode not in ("RGB", "L"):
+                        continue  # CMYK, palette and transparent images are left untouched
+                    image.replace(pil, quality=quality)
+                except Exception:
+                    continue  # never fail the whole file over one awkward image
+        writer.compress_identical_objects(remove_duplicates=True, remove_unreferenced=True)
+        with open(output_path, "wb") as handle:
+            writer.write(handle)
+    except AppError:
+        raise
+    except Exception as exc:
+        logger.exception("compress_pdf failed")
+        raise AppError("compress_failed", "This PDF couldn't be compressed. It may be damaged.", 422) from exc
+    return output_path.stat().st_size

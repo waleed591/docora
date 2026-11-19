@@ -23,6 +23,7 @@ export interface JobInfo {
   error_code: string | null;
   error_message: string | null;
   result_name: string | null;
+    result_size: number | null;
   download_url: string | null;
 }
 
@@ -93,5 +94,14 @@ export function startSplit(fileId: string, mode: "ranges" | "each", ranges: stri
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ file_id: fileId, mode, ranges: mode === "ranges" ? ranges : null }),
+  });
+}
+export type CompressLevel = "low" | "recommended" | "strong";
+
+export function startCompress(fileId: string, level: CompressLevel): Promise<JobInfo> {
+  return request<JobInfo>("/api/tools/compress-pdf", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ file_id: fileId, level }),
   });
 }
