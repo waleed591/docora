@@ -11,6 +11,7 @@ interface Props {
   disabled?: boolean;
   accept?: string;
   prompt?: string;
+  endpoint?: string;
 }
 
 interface State {
@@ -22,7 +23,13 @@ interface State {
   error?: string;
 }
 
-export function SingleFileUpload({ onChange, disabled, accept = ".pdf,application/pdf", prompt = "Drag and drop your PDF here" }: Props) {
+export function SingleFileUpload({
+  onChange,
+  disabled,
+  accept = ".pdf,application/pdf",
+  prompt = "Drag and drop your PDF here",
+  endpoint,
+}: Props) {
   const [state, setState] = useState<State | null>(null);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -39,7 +46,7 @@ export function SingleFileUpload({ onChange, disabled, accept = ".pdf,applicatio
     onChange(null);
     setState({ name: file.name, size: file.size, status: "uploading", progress: 0 });
 
-    uploadFile(file, (p) => setState((s) => (s ? { ...s, progress: p } : s)), current.signal)
+    uploadFile(file, (p) => setState((s) => (s ? { ...s, progress: p } : s)), current.signal, endpoint)
       .then((uploaded) => {
         setState({ name: uploaded.name, size: uploaded.size, status: "ready", progress: 1, pages: uploaded.pages });
         onChange(uploaded);

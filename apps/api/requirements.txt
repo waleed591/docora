@@ -6,3 +6,4 @@ pypdf>=5.0
 cryptography>=43.0
 pillow>=10.0
 pypdfium2>=4.30
+reportlab>=4.0

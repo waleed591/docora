@@ -8,7 +8,7 @@ from pathlib import Path
 from app.core.errors import AppError
 
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
-AREAS = ("uploads", "results")
+AREAS = ("uploads", "results", "locked")
 
 
 @dataclass

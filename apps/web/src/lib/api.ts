@@ -40,6 +40,7 @@ export function uploadFile(
   file: File,
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
+  endpoint = "/api/uploads",
 ): Promise<UploadedFile> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -47,7 +48,7 @@ export function uploadFile(
       return;
     }
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${API_URL}/api/uploads`);
+    xhr.open("POST", `${API_URL}${endpoint}`);
     xhr.responseType = "json";
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded / e.total);
@@ -90,6 +91,8 @@ export function getJob(jobId: string): Promise<JobInfo> {
   return request<JobInfo>(`/api/jobs/${jobId}`);
 }
 
+/* ---------- Phase 2 tools ---------- */
+
 export function startMerge(fileIds: string[]): Promise<JobInfo> {
   return postJson("/api/tools/merge-pdf", { file_ids: fileIds });
 }
@@ -126,4 +129,83 @@ export type ImageTarget = "jpeg" | "png" | "webp";
 
 export function startConvertImages(fileIds: string[], target: ImageTarget, quality: number): Promise<JobInfo> {
   return postJson("/api/tools/convert-image", { file_ids: fileIds, target, quality });
+}
+
+/* ---------- PDF page and security tools ---------- */
+
+export function startRotate(fileId: string, angle: 90 | 180 | 270, pages: string): Promise<JobInfo> {
+  return postJson("/api/tools/rotate-pdf", { file_id: fileId, angle, pages: pages.trim() ? pages : null });
+}
+
+export function startDeletePages(fileId: string, pages: string): Promise<JobInfo> {
+  return postJson("/api/tools/delete-pages", { file_id: fileId, pages });
+}
+
+export function startExtractPages(fileId: string, pages: string): Promise<JobInfo> {
+  return postJson("/api/tools/extract-pages", { file_id: fileId, pages });
+}
+
+export function startReorder(fileId: string, order: string): Promise<JobInfo> {
+  return postJson("/api/tools/reorder-pages", { file_id: fileId, order });
+}
+
+export type NumberPosition =
+  | "bottom-left"
+  | "bottom-center"
+  | "bottom-right"
+  | "top-left"
+  | "top-center"
+  | "top-right";
+export type NumberFormat = "number" | "page_n" | "page_n_of_total" | "n_of_total";
+
+export interface PageNumberOptions {
+  position: NumberPosition;
+  format: NumberFormat;
+  start: number;
+  skipFirst: boolean;
+}
+
+export function startPageNumbers(fileId: string, o: PageNumberOptions): Promise<JobInfo> {
+  return postJson("/api/tools/page-numbers", {
+    file_id: fileId,
+    position: o.position,
+    format: o.format,
+    start: o.start,
+    skip_first: o.skipFirst,
+  });
+}
+
+export interface WatermarkOptions {
+  text: string;
+  layout: "diagonal" | "horizontal";
+  size: "small" | "medium" | "large";
+  color: "grey" | "red" | "blue";
+  opacity: number;
+}
+
+export function startWatermark(fileId: string, o: WatermarkOptions): Promise<JobInfo> {
+  return postJson("/api/tools/watermark-pdf", { file_id: fileId, ...o });
+}
+
+export function startProtect(fileId: string, password: string): Promise<JobInfo> {
+  return postJson("/api/tools/protect-pdf", { file_id: fileId, password });
+}
+
+export function startUnlock(fileId: string, password: string): Promise<JobInfo> {
+  return postJson("/api/tools/unlock-pdf", { file_id: fileId, password });
+}
+
+export interface PdfMetadata {
+  title: string;
+  author: string;
+  subject: string;
+  keywords: string;
+}
+
+export function getPdfMetadata(fileId: string): Promise<PdfMetadata> {
+  return request<PdfMetadata>(`/api/tools/pdf-metadata/${fileId}`);
+}
+
+export function startMetadata(fileId: string, fields: PdfMetadata): Promise<JobInfo> {
+  return postJson("/api/tools/pdf-metadata", { file_id: fileId, ...fields });
 }
