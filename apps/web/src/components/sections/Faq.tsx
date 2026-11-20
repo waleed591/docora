@@ -5,7 +5,7 @@ import { SectionHeading } from "@/components/ui/SectionHeading";
 const FAQS = [
   {
     q: "Which tools work right now?",
-    a: "This is a preview build. Tools without a \"Coming soon\" label work today: PDF tools (merge, split, compress, rotate, page tools, watermark, passwords and metadata) and image conversion. Office conversion, OCR and AI tools are still being built.",
+    a: "This is a preview build. Tools without a \"Coming soon\" label work today: PDF tools (merge, split, compress, rotate, page tools, watermark, passwords and metadata) and image conversion. Office to PDF and OCR also work. Converting PDFs to Word, Excel or PowerPoint, and the AI tools, are still being built.",
   },
   {
     q: "What happens when I drop a file on the homepage?",

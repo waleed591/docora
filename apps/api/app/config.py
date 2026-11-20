@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     ocr_dpi: int = 200
     ocr_timeout_seconds: int = 120  # per page
 
+    # Office conversion (LibreOffice)
+    libreoffice_cmd: str | None = None  # full path to soffice.exe; auto-detected when blank
+    office_timeout_seconds: int = 120
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

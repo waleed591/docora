@@ -4,12 +4,12 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { AlertCircle, ArrowRight, FileText, Upload, X } from "lucide-react";
 import { setHandoff } from "@/lib/handoff";
-import { isOffice, kindOf, suggestTools } from "@/lib/suggest";
+import { isLegacyOffice, kindOf, suggestTools } from "@/lib/suggest";
 import { formatBytes } from "@/lib/format";
 import { SITE } from "@/lib/site";
 import { cn } from "@/lib/cn";
 
-const ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp";
+const ACCEPT = ".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx,.pptx,.doc,.xls,.ppt";
 const MAX_FILES = 20;
 
 interface PickedFile {
@@ -19,8 +19,8 @@ interface PickedFile {
 }
 
 function validate(file: File): string | null {
-  if (isOffice(file)) {
-    return "Word, Excel and PowerPoint files aren't supported yet. Conversion is coming soon.";
+  if (isLegacyOffice(file)) {
+    return "Older .doc, .xls and .ppt files aren't supported. Save the file as .docx, .xlsx or .pptx and try again.";
   }
   if (!kindOf(file)) return "This file type isn't supported.";
   if (file.size === 0) return "This file is empty.";
@@ -102,7 +102,7 @@ export function UploadZone() {
           or <span className="font-medium text-accent-text underline underline-offset-4">browse your computer</span>
         </p>
         <p className="mt-4 text-xs text-muted">
-          PDF, JPG, PNG, WebP · up to {SITE.maxUploadMb} MB per file
+          PDF, Word, Excel, PowerPoint, JPG, PNG, WebP · up to {SITE.maxUploadMb} MB per file
         </p>
         <input
           ref={inputRef}

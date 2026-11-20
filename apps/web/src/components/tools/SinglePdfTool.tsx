@@ -22,6 +22,7 @@ interface Props {
   onReset?: () => void;
   uploadEndpoint?: string;
   uploadPrompt?: string;
+  accept?: string;
   emptyHint?: string;
 }
 
@@ -39,6 +40,7 @@ export function SinglePdfTool({
   onReset,
   uploadEndpoint,
   uploadPrompt,
+  accept,
   emptyHint = "Add a PDF to get started.",
 }: Props) {
   const [file, setFile] = useState<UploadedFile | null>(null);
@@ -85,6 +87,7 @@ export function SinglePdfTool({
         disabled={busy}
         endpoint={uploadEndpoint}
         prompt={uploadPrompt}
+        accept={accept}
       />
 
       {file && options && (

@@ -1,6 +1,8 @@
 """Identify files by their contents, never by their extension."""
 
-ALLOWED_KINDS = {"pdf", "png", "jpeg", "webp"}  # Office formats are added in Phase 3
+# "ooxml" is any ZIP container. The upload route opens it to decide whether it is
+# really a Word, Excel or PowerPoint file, and turns it into docx, xlsx or pptx.
+ALLOWED_KINDS = {"pdf", "png", "jpeg", "webp", "ooxml"}
 
 MIME_TYPES = {
     "pdf": "application/pdf",
@@ -9,6 +11,9 @@ MIME_TYPES = {
     "webp": "image/webp",
     "zip": "application/zip",
     "txt": "text/plain; charset=utf-8",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
 
 
@@ -22,4 +27,6 @@ def sniff(header: bytes) -> str | None:
         return "jpeg"
     if header[:4] == b"RIFF" and header[8:12] == b"WEBP":
         return "webp"
+    if header.startswith(b"PK\x03\x04"):
+        return "ooxml"
     return None

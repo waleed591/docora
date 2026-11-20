@@ -4,7 +4,7 @@ import { Reveal } from "@/components/ui/Reveal";
 import { UploadZone } from "@/components/UploadZone";
 import { SITE } from "@/lib/site";
 
-const FORMATS = ["PDF", "JPG", "PNG", "WebP"];
+const FORMATS = ["PDF", "Word", "Excel", "PowerPoint", "JPG", "PNG", "WebP"];
 
 export function Hero() {
   return (
@@ -48,7 +48,7 @@ export function Hero() {
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-sm text-muted">Word, Excel and PowerPoint conversion is coming soon.</p>
+          <p className="mt-3 text-sm text-muted">Converting PDFs back to Word, Excel and PowerPoint is coming soon.</p>
         </Reveal>
       </Container>
     </section>

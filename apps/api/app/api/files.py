@@ -9,6 +9,7 @@ from app.core.filetypes import ALLOWED_KINDS, sniff
 from app.core.names import safe_filename
 from app.deps import get_storage
 from app.engines.images import inspect_image
+from app.engines.office import inspect_office
 from app.engines.pdf import inspect_pdf
 from app.engines.pdf_edit import inspect_locked_pdf
 from app.schemas import FileInfo
@@ -63,6 +64,8 @@ async def upload_file(
         pages = None
         if kind == "pdf":
             pages = await run_in_threadpool(inspect_pdf, path, settings.max_pdf_pages)
+        elif kind == "ooxml":
+            kind = await run_in_threadpool(inspect_office, path)  # becomes docx, xlsx or pptx
         else:
             await run_in_threadpool(inspect_image, path)
     except Exception:

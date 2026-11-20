@@ -1,6 +1,6 @@
 import { TOOLS, type Tool } from "@/lib/site";
 
-export type FileKind = "pdf" | "jpeg" | "png" | "webp";
+export type FileKind = "pdf" | "jpeg" | "png" | "webp" | "docx" | "xlsx" | "pptx";
 
 const EXTENSION_KIND: Record<string, FileKind> = {
   ".pdf": "pdf",
@@ -8,9 +8,16 @@ const EXTENSION_KIND: Record<string, FileKind> = {
   ".jpeg": "jpeg",
   ".png": "png",
   ".webp": "webp",
+  ".docx": "docx",
+  ".xlsx": "xlsx",
+  ".pptx": "pptx",
 };
 
-const OFFICE_EXTENSIONS = new Set([".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"]);
+// Older Office formats can't be converted yet.
+const LEGACY_OFFICE_EXTENSIONS = new Set([".doc", ".xls", ".ppt"]);
+
+const IMAGE_KINDS: FileKind[] = ["jpeg", "png", "webp"];
+const OFFICE_KINDS: FileKind[] = ["docx", "xlsx", "pptx"];
 
 function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
@@ -21,8 +28,8 @@ export function kindOf(file: File): FileKind | null {
   return EXTENSION_KIND[extensionOf(file.name)] ?? null;
 }
 
-export function isOffice(file: File): boolean {
-  return OFFICE_EXTENSIONS.has(extensionOf(file.name));
+export function isLegacyOffice(file: File): boolean {
+  return LEGACY_OFFICE_EXTENSIONS.has(extensionOf(file.name));
 }
 
 const SINGLE_PDF = [
@@ -37,13 +44,17 @@ const SINGLE_PDF = [
   "page-numbers",
   "watermark-pdf",
   "protect-pdf",
-  "pdf-metadata", "ocr-pdf",
+  "pdf-metadata",
+  "ocr-pdf",
 ];
 
 const BY_KIND: Record<Exclude<FileKind, "pdf">, string[]> = {
   jpeg: ["jpg-to-pdf", "jpg-to-png", "webp-convert", "image-to-text"],
   png: ["png-to-pdf", "png-to-jpg", "webp-convert", "image-to-text"],
   webp: ["webp-convert", "image-to-text"],
+  docx: ["word-to-pdf"],
+  xlsx: ["excel-to-pdf"],
+  pptx: ["powerpoint-to-pdf"],
 };
 
 export interface Suggestion {
@@ -75,16 +86,18 @@ export function suggestTools(files: File[]): Suggestion {
             note: "You added several PDFs. Merge them here, or add one PDF at a time to use the other PDF tools.",
           };
     }
+    if (OFFICE_KINDS.includes(kind) && files.length > 1) {
+      return { tools: [], note: "Office files are converted one at a time. Add a single file to continue." };
+    }
     return { tools: liveTools(BY_KIND[kind]), note: null };
   }
 
-  const allImages = [...unique].every((k) => k !== "pdf");
-  if (allImages) {
+  if ([...unique].every((k) => IMAGE_KINDS.includes(k))) {
     return {
       tools: liveTools(["webp-convert"]),
       note: "These are different image types. The WebP converter accepts all of them.",
     };
   }
 
-  return { tools: [], note: "Choose files of one type, either all PDFs or all images, to see the tools that fit." };
+  return { tools: [], note: "Choose files of one type, such as all PDFs or all images, to see the tools that fit." };
 }
