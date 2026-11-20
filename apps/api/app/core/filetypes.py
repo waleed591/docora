@@ -8,6 +8,7 @@ MIME_TYPES = {
     "jpeg": "image/jpeg",
     "webp": "image/webp",
     "zip": "application/zip",
+    "txt": "text/plain; charset=utf-8",
 }
 
 

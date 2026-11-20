@@ -1,6 +1,7 @@
 from functools import lru_cache
 
 from app.config import get_settings
+from app.engines.ocr import Tesseract, find_tesseract
 from app.jobs.manager import JobManager
 from app.storage.local import LocalStorage
 
@@ -14,3 +15,14 @@ def get_storage() -> LocalStorage:
 @lru_cache
 def get_job_manager() -> JobManager:
     return JobManager()
+
+
+@lru_cache
+def _tesseract_for(command: str, timeout_seconds: int) -> Tesseract:
+    return Tesseract(command, timeout_seconds)
+
+
+def get_tesseract() -> Tesseract:
+    """Located on each request until found, so installing Tesseract later needs no restart."""
+    settings = get_settings()
+    return _tesseract_for(find_tesseract(settings.tesseract_cmd), settings.ocr_timeout_seconds)

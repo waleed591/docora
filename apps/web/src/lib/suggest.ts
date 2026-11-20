@@ -37,13 +37,13 @@ const SINGLE_PDF = [
   "page-numbers",
   "watermark-pdf",
   "protect-pdf",
-  "pdf-metadata",
+  "pdf-metadata", "ocr-pdf",
 ];
 
 const BY_KIND: Record<Exclude<FileKind, "pdf">, string[]> = {
-  jpeg: ["jpg-to-pdf", "jpg-to-png", "webp-convert"],
-  png: ["png-to-pdf", "png-to-jpg", "webp-convert"],
-  webp: ["webp-convert"],
+  jpeg: ["jpg-to-pdf", "jpg-to-png", "webp-convert", "image-to-text"],
+  png: ["png-to-pdf", "png-to-jpg", "webp-convert", "image-to-text"],
+  webp: ["webp-convert", "image-to-text"],
 };
 
 export interface Suggestion {

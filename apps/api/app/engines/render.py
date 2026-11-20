@@ -67,3 +67,35 @@ def pdf_to_images(
     if len(pages) == 1:
         return kind, names[0]
     return "zip", f"{stem}-images.zip"
+
+
+def render_pages_to_pngs(input_path: Path, pages: list[int], dpi: int, out_dir: Path) -> list[Path]:
+    """Render the given 1-based pages to PNG files in out_dir, tagged with their true resolution."""
+    paths: list[Path] = []
+    try:
+        with _PDFIUM_LOCK:
+            document = pdfium.PdfDocument(str(input_path))
+            try:
+                for number in pages:
+                    page = document[number - 1]
+                    try:
+                        width, height = page.get_size()
+                        scale = dpi / 72
+                        pixels = (width * scale) * (height * scale)
+                        if pixels > MAX_RENDER_PIXELS:
+                            scale *= (MAX_RENDER_PIXELS / pixels) ** 0.5
+                        image = page.render(scale=scale).to_pil().convert("RGB")
+                    finally:
+                        page.close()
+                    effective_dpi = max(1, round(72 * scale))
+                    path = out_dir / f"page-{number}.png"
+                    image.save(path, "PNG", dpi=(effective_dpi, effective_dpi))
+                    paths.append(path)
+            finally:
+                document.close()
+    except AppError:
+        raise
+    except Exception as exc:
+        logger.exception("render_pages_to_pngs failed")
+        raise AppError("render_failed", "This PDF couldn't be read. It may be damaged.", 422) from exc
+    return paths

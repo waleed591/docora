@@ -37,7 +37,7 @@ export function Pricing() {
         <SectionHeading
           eyebrow="Pricing"
           title="Simple plans that grow with you"
-          description="Placeholder pricing for the preview. Payments are switched off until launch."
+          description="Placeholder pricing for the preview. Some features listed here are still being built, and payments are switched off until launch."
         />
         <div className="mt-12 grid gap-5 lg:grid-cols-3">
           {PLANS.map((plan, i) => (

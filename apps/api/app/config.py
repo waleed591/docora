@@ -21,6 +21,12 @@ class Settings(BaseSettings):
     max_total_pages: int = 1000
     file_ttl_minutes: int = 60
 
+    # Text recognition (OCR)
+    tesseract_cmd: str | None = None  # full path to tesseract.exe; auto-detected when blank
+    ocr_max_pages: int = 20
+    ocr_dpi: int = 200
+    ocr_timeout_seconds: int = 120  # per page
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

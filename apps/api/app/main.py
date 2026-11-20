@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import files, job_routes, pdf_tools, tools
+from app.api import files, job_routes, ocr_tools, pdf_tools, tools
 from app.config import get_settings
 from app.core.errors import AppError
 from app.deps import get_job_manager, get_storage
@@ -35,7 +35,7 @@ async def lifespan(_: FastAPI):
     task.cancel()
 
 
-app = FastAPI(title=f"{settings.app_name} API", version="0.3.0", docs_url="/docs", lifespan=lifespan)
+app = FastAPI(title=f"{settings.app_name} API", version="0.4.0", docs_url="/docs", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -56,6 +56,7 @@ async def handle_app_error(_: Request, exc: AppError) -> JSONResponse:
 app.include_router(files.router)
 app.include_router(tools.router)
 app.include_router(pdf_tools.router)
+app.include_router(ocr_tools.router)
 app.include_router(job_routes.router)
 
 

@@ -67,7 +67,7 @@ export function uploadFile(
   });
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_URL}${path}`, init);
@@ -79,7 +79,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-function postJson(path: string, payload: unknown): Promise<JobInfo> {
+export function postJson(path: string, payload: unknown): Promise<JobInfo> {
   return request<JobInfo>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

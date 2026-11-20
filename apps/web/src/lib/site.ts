@@ -12,7 +12,7 @@ export const SITE = {
   year: 2026,
   tagline: "Every document task, finished in seconds.",
   description:
-    "Convert, compress, merge, OCR and chat with your documents. A fast, modern workspace for PDFs, Office files and images.",
+    "Merge, split, compress, convert and protect your PDFs and images in seconds, with OCR and AI tools on the way.",
   maxUploadMb: 25,
 };
 
@@ -94,7 +94,7 @@ const LIVE_SLUGS = new Set([
   "merge-pdf", "split-pdf", "compress-pdf",
   "pdf-to-jpg", "pdf-to-png", "jpg-to-pdf", "png-to-pdf",
   "jpg-to-png", "png-to-jpg", "webp-convert",   "rotate-pdf", "delete-pages", "extract-pages", "reorder-pages",
-  "page-numbers", "watermark-pdf", "protect-pdf", "unlock-pdf", "pdf-metadata",
+  "page-numbers", "watermark-pdf", "protect-pdf", "unlock-pdf", "pdf-metadata", "ocr-pdf", "searchable-pdf", "image-to-text",
 ]);
 
 export const TOOLS: Tool[] = ALL_TOOLS.map((tool) =>
