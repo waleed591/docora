@@ -9,15 +9,17 @@ See [STATUS.md](STATUS.md) for exactly what works, what doesn't, and what is sti
 
 - **Frontend** (`apps/web`): Next.js, React, TypeScript, Tailwind CSS, Framer Motion, Lucide icons.
 - **Backend** (`apps/api`): Python 3.12, FastAPI, Pydantic.
-- **Processing:** pypdf, pypdfium2 (page rendering), Pillow, ReportLab, Tesseract (OCR, called as a separate program).
+- **Processing:** pypdf, pypdfium2 (page rendering), Pillow, ReportLab, Tesseract (OCR) and LibreOffice (Office to PDF), both called as separate programs.
 - **Storage:** local temporary files behind a small storage class, so object storage can replace it later.
 - **Jobs:** an in-process thread pool behind a job manager, so Redis/RQ can replace it later.
 
 ## Prerequisites (Windows)
 
-Node.js 20 or newer, Python 3.12, Git, VS Code (or any editor), and Tesseract OCR for the text-recognition tools
-(`winget install -e --id UB-Mannheim.TesseractOCR`). The backend finds Tesseract in its default Windows install
-folder, or from `TESSERACT_CMD` in `apps/api/.env`. If Tesseract is missing, only the OCR tools stop working.
+Node.js 20 or newer, Python 3.12, Git, VS Code (or any editor), Tesseract OCR for the text-recognition tools
+(`winget install -e --id UB-Mannheim.TesseractOCR`), and LibreOffice for Word, Excel and PowerPoint conversion
+(`winget install -e --id TheDocumentFoundation.LibreOffice`). The backend finds Tesseract in its default Windows install
+folder, or from `TESSERACT_CMD` in `apps/api/.env`. LibreOffice is found the same way (`LIBREOFFICE_CMD`). If either program is missing, only the tools that need it
+stop working.
 
 ## First-time setup
 

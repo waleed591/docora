@@ -18,14 +18,15 @@ Request validation errors (wrong field types, values out of range) return `422` 
 ## Uploads
 
 ### `POST /api/uploads`
-Multipart form with one field, `file`. Accepts PDF, PNG, JPEG and WebP, identified by content, not extension.
+Multipart form with one field, `file`. Accepts PDF, PNG, JPEG, WebP and modern Office files (.docx, .xlsx, .pptx),
+identified by content, not extension.
 Returns `201`:
 
 ```json
 { "id": "…32 hex characters…", "name": "report.pdf", "size": 12345, "kind": "pdf", "pages": 3 }
 ```
 
-`kind` is `pdf`, `png`, `jpeg` or `webp`. `pages` is set for PDFs only.
+`kind` is `pdf`, `png`, `jpeg`, `webp`, `docx`, `xlsx` or `pptx`. `pages` is set for PDFs only.
 Errors: `file_empty`, `file_too_large` (413), `unsupported_type` (415), `pdf_encrypted`, `pdf_damaged`, `pdf_empty`,
 `pdf_too_many_pages`, `image_damaged`, `image_too_large`.
 
