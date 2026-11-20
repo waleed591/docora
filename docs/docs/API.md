@@ -48,7 +48,7 @@ any other tool. Errors: `unsupported_type`, `pdf_damaged`, `pdf_not_encrypted`.
 When a job fails, `error_code` and `error_message` describe why.
 
 ### `GET /api/jobs/{job_id}/download`
-Returns the result file. `409 job_not_ready` if the job has not succeeded. `404` if the job or file has expired.
+Returns the result file (PDF, image, ZIP or plain text, depending on the tool). `409 job_not_ready` if the job has not succeeded. `404` if the job or file has expired.
 
 ## Tools
 
@@ -81,7 +81,10 @@ is `grey`, `red` or `blue`.
 
 ### `GET /api/tools/pdf-metadata/{file_id}`
 Returns the current `title`, `author`, `subject` and `keywords` of an uploaded PDF.
-
+### `GET /api/tools/ocr-languages`
+Lists the languages installed for text recognition: `{ "languages": [ { "code": "eng", "name": "English" } ] }`.
+Language values are Tesseract codes, and several can be joined with `+` (for example `eng+fra`, up to three).
+Errors: `invalid_language` (400) for a language that isn't installed, `ocr_unavailable` (503) if Tesseract can't be found.
 ## System
 
 ### `GET /health`
