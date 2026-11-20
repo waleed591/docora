@@ -94,7 +94,7 @@ const LIVE_SLUGS = new Set([
   "merge-pdf", "split-pdf", "compress-pdf",
   "pdf-to-jpg", "pdf-to-png", "jpg-to-pdf", "png-to-pdf",
   "jpg-to-png", "png-to-jpg", "webp-convert",   "rotate-pdf", "delete-pages", "extract-pages", "reorder-pages",
-  "page-numbers", "watermark-pdf", "protect-pdf", "unlock-pdf", "pdf-metadata", "ocr-pdf", "searchable-pdf", "image-to-text", "word-to-pdf", "excel-to-pdf", "powerpoint-to-pdf",
+  "page-numbers", "watermark-pdf", "protect-pdf", "unlock-pdf", "pdf-metadata", "ocr-pdf", "searchable-pdf", "image-to-text", "word-to-pdf", "excel-to-pdf", "powerpoint-to-pdf", "compress-image", "resize-image", "crop-image",
 ]);
 
 export const TOOLS: Tool[] = ALL_TOOLS.map((tool) =>

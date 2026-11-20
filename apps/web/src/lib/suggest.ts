@@ -19,6 +19,9 @@ const LEGACY_OFFICE_EXTENSIONS = new Set([".doc", ".xls", ".ppt"]);
 const IMAGE_KINDS: FileKind[] = ["jpeg", "png", "webp"];
 const OFFICE_KINDS: FileKind[] = ["docx", "xlsx", "pptx"];
 
+// These tools take one file at a time, so they aren't offered when several files are dropped.
+const SINGLE_FILE_ONLY = new Set(["image-to-text", "crop-image"]);
+
 function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot >= 0 ? name.slice(dot).toLowerCase() : "";
@@ -49,9 +52,9 @@ const SINGLE_PDF = [
 ];
 
 const BY_KIND: Record<Exclude<FileKind, "pdf">, string[]> = {
-  jpeg: ["jpg-to-pdf", "jpg-to-png", "webp-convert", "image-to-text"],
-  png: ["png-to-pdf", "png-to-jpg", "webp-convert", "image-to-text"],
-  webp: ["webp-convert", "image-to-text"],
+  jpeg: ["jpg-to-pdf", "jpg-to-png", "webp-convert", "compress-image", "resize-image", "crop-image", "image-to-text"],
+  png: ["png-to-pdf", "png-to-jpg", "webp-convert", "compress-image", "resize-image", "crop-image", "image-to-text"],
+  webp: ["webp-convert", "compress-image", "resize-image", "crop-image", "image-to-text"],
   docx: ["word-to-pdf"],
   xlsx: ["excel-to-pdf"],
   pptx: ["powerpoint-to-pdf"],
@@ -89,13 +92,15 @@ export function suggestTools(files: File[]): Suggestion {
     if (OFFICE_KINDS.includes(kind) && files.length > 1) {
       return { tools: [], note: "Office files are converted one at a time. Add a single file to continue." };
     }
-    return { tools: liveTools(BY_KIND[kind]), note: null };
+    const slugs =
+      files.length > 1 ? BY_KIND[kind].filter((slug) => !SINGLE_FILE_ONLY.has(slug)) : BY_KIND[kind];
+    return { tools: liveTools(slugs), note: null };
   }
 
   if ([...unique].every((k) => IMAGE_KINDS.includes(k))) {
     return {
-      tools: liveTools(["webp-convert"]),
-      note: "These are different image types. The WebP converter accepts all of them.",
+      tools: liveTools(["webp-convert", "compress-image", "resize-image"]),
+      note: "These are different image types. These tools accept all of them.",
     };
   }
 

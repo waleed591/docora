@@ -9,6 +9,7 @@ import { cn } from "@/lib/cn";
 
 interface Props {
   onChange: (file: UploadedFile | null) => void;
+  onFileSelected?: (file: File | null) => void;
   disabled?: boolean;
   accept?: string;
   prompt?: string;
@@ -26,6 +27,7 @@ interface State {
 
 export function SingleFileUpload({
   onChange,
+  onFileSelected,
   disabled,
   accept = ".pdf,application/pdf",
   prompt = "Drag and drop your PDF here",
@@ -45,6 +47,7 @@ export function SingleFileUpload({
     const current = new AbortController();
     controller.current = current;
     onChange(null);
+    onFileSelected?.(file);
     setState({ name: file.name, size: file.size, status: "uploading", progress: 0 });
 
     uploadFile(file, (p) => setState((s) => (s ? { ...s, progress: p } : s)), current.signal, endpoint)
@@ -69,6 +72,7 @@ export function SingleFileUpload({
     controller.current?.abort();
     setState(null);
     onChange(null);
+    onFileSelected?.(null);
   }
 
   if (state) {
