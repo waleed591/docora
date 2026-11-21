@@ -16,7 +16,47 @@ Base URL (local): `http://localhost:8000`. Interactive documentation: `/docs`.
 - Request validation errors (wrong field types, values out of range) return `422` from FastAPI's validator.
 - Problems found while a job runs (a wrong password, nothing recognised, a result that would be too long) don't change
   the `202`. The job finishes with `status: "failed"` and an `error_code` and `error_message`.
+- Any request can return `429 rate_limited`, and any tool or upload request can return `503 server_busy` or
+  `503 storage_full`. See [Limits and protection](#limits-and-protection).
 - Page lists use the format `1-3, 5, 8-10`.
+
+## Limits and protection
+
+Limits are counted per client address and kept in memory, so they reset when the server restarts. Setting
+`RATE_LIMIT_MULTIPLIER` scales all of them, and `RATE_LIMIT_ENABLED=false` turns them off.
+
+| Bucket | Applies to | Limit |
+| --- | --- | --- |
+| uploads | `POST /api/uploads`, `POST /api/uploads/locked` | 60 per minute |
+| tools | all other `POST /api/tools/...` routes | 60 per minute |
+| heavy | `ocr-pdf`, `image-to-text`, `office-to-pdf` | 20 per 10 minutes |
+| unlock | `unlock-pdf` (every attempt is a password guess) | 10 per 10 minutes |
+| polling | `GET /api/jobs/{job_id}` | 300 per minute |
+| downloads | `GET /api/jobs/{job_id}/download` | 60 per minute |
+| reads | other `GET /api/...` routes | 120 per minute |
+
+`/health` and `/docs` are not limited.
+
+A request over its limit returns `429` with a `Retry-After` header (seconds) and the usual error shape:
+
+```json
+{ "error": { "code": "rate_limited", "message": "Too many requests. Please wait 12 seconds and try again." } }
+```
+
+Requests that are refused without being counted against a person's limit:
+
+| Status | Code | When |
+| --- | --- | --- |
+| 413 | `file_too_large` | An upload is over the size limit. Checked while the request arrives, before it is stored |
+| 413 | `request_too_large` | A JSON request body is over 1 MB |
+| 503 | `server_busy` | Too many jobs are queued or running across all users. Includes `Retry-After: 30` |
+| 503 | `storage_full` | Temporary storage is full, so new uploads are refused. Includes `Retry-After: 60` |
+
+All API responses carry `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`
+and a restrictive `Content-Security-Policy`. Downloads are sent as attachments.
+
+`X-Forwarded-For` is ignored unless `TRUST_PROXY_HEADERS` is on, and then only its last entry is believed, because
+earlier entries can be forged by the client.
 
 ## Uploads
 
@@ -32,12 +72,13 @@ identified by content, not extension. Returns `201`:
 
 Errors: `file_empty`, `file_too_large` (413), `unsupported_type` (415), `pdf_encrypted`, `pdf_damaged`, `pdf_empty`,
 `pdf_too_many_pages`, `image_damaged`, `image_too_large`, `office_damaged`, `office_too_large`, `office_too_complex`,
-`macros_not_supported`. Office files are checked for a valid structure, a sane unpacked size and the absence of macros.
-Legacy .doc, .xls and .ppt files are rejected as `unsupported_type`.
+`macros_not_supported`, `storage_full` (503), `rate_limited` (429). Office files are checked for a valid structure, a
+sane unpacked size and the absence of macros. Legacy .doc, .xls and .ppt files are rejected as `unsupported_type`.
 
 ### `POST /api/uploads/locked`
 Same form, used only by the Unlock tool. Accepts only password-protected PDFs. Files uploaded here cannot be used by
-any other tool. Errors: `unsupported_type`, `pdf_damaged`, `pdf_not_encrypted`.
+any other tool. Errors: `unsupported_type`, `pdf_damaged`, `pdf_not_encrypted`, plus the size, storage and rate-limit
+errors above.
 
 ## Jobs
 
@@ -145,4 +186,4 @@ Returns the current `title`, `author`, `subject` and `keywords` of an uploaded P
 ## System
 
 ### `GET /health`
-Returns `{ "status": "ok", "app": "…", "environment": "…", "ai_provider": "…" }`.
+Returns `{ "status": "ok", "app": "…", "environment": "…", "ai_provider": "…" }`. Not rate limited.
