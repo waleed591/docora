@@ -5,7 +5,8 @@ from fastapi.testclient import TestClient
 from pypdf import PdfWriter
 
 from app.config import Settings, get_settings
-from app.deps import get_job_manager, get_storage
+from app.core.ratelimit import RateLimiter
+from app.deps import get_job_manager, get_rate_limiter, get_storage
 from app.jobs.manager import JobManager
 from app.main import app
 from app.storage.local import LocalStorage
@@ -18,6 +19,7 @@ def settings(tmp_path) -> Settings:
         max_upload_mb=1,
         max_pdf_pages=50,
         max_total_pages=60,
+        rate_limit_enabled=False,  # the abuse-protection tests switch it on
     )
 
 
@@ -28,6 +30,7 @@ def client(settings):
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_storage] = lambda: storage
     app.dependency_overrides[get_job_manager] = lambda: jobs
+    app.dependency_overrides[get_rate_limiter] = lambda limiter=RateLimiter(): limiter
     yield TestClient(app)
     app.dependency_overrides.clear()
     jobs.shutdown()

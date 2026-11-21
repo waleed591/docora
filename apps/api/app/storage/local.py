@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import time
 import uuid
@@ -75,6 +76,22 @@ class LocalStorage:
     def delete(self, area: str, file_id: str) -> None:
         self.data_path(area, file_id).unlink(missing_ok=True)
         self._meta_path(area, file_id).unlink(missing_ok=True)
+
+    def used_bytes(self) -> int:
+        """Total size of everything currently held in temporary storage."""
+        total = 0
+        for area in AREAS:
+            try:
+                with os.scandir(self.root / area) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_file():
+                                total += entry.stat().st_size
+                        except OSError:
+                            continue  # removed while we were counting
+            except OSError:
+                continue
+        return total
 
     def cleanup_expired(self) -> int:
         """Delete every file older than the TTL. Returns how many were removed."""

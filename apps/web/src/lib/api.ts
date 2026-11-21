@@ -1,10 +1,15 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
+// Keep in step with MAX_UPLOAD_MB on the server. The server enforces the real limit.
+export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
 export class ApiError extends Error {
   code: string;
-  constructor(code: string, message: string) {
+  retryAfter: number | null;
+  constructor(code: string, message: string, retryAfter: number | null = null) {
     super(message);
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -29,10 +34,16 @@ export interface JobInfo {
 
 const NETWORK_MESSAGE = "Couldn't reach the server. Make sure the backend is running.";
 
-function toApiError(body: unknown, fallback: string): ApiError {
+function parseRetryAfter(value: string | null): number | null {
+  if (!value) return null;
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : null;
+}
+
+function toApiError(body: unknown, fallback: string, retryAfter: number | null = null): ApiError {
   const err = (body as { error?: { code?: string; message?: string } } | null)?.error;
-  if (err?.message) return new ApiError(err.code ?? "error", err.message);
-  return new ApiError("error", fallback);
+  if (err?.message) return new ApiError(err.code ?? "error", err.message, retryAfter);
+  return new ApiError("error", fallback, retryAfter);
 }
 
 /** Upload with real progress (fraction 0 to 1). Abort through the signal. */
@@ -47,6 +58,12 @@ export function uploadFile(
       reject(new DOMException("Aborted", "AbortError"));
       return;
     }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      reject(
+        new ApiError("file_too_large", `This file is larger than the ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB limit.`),
+      );
+      return;
+    }
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${API_URL}${endpoint}`);
     xhr.responseType = "json";
@@ -55,7 +72,10 @@ export function uploadFile(
     };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response as UploadedFile);
-      else reject(toApiError(xhr.response, "The upload failed. Please try again."));
+      else {
+        const retryAfter = parseRetryAfter(xhr.getResponseHeader("Retry-After"));
+        reject(toApiError(xhr.response, "The upload failed. Please try again.", retryAfter));
+      }
     };
     xhr.onerror = () => reject(new ApiError("network_error", NETWORK_MESSAGE));
     xhr.onabort = () => reject(new DOMException("Aborted", "AbortError"));
@@ -75,7 +95,13 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError("network_error", NETWORK_MESSAGE);
   }
   const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw toApiError(body, "Something went wrong. Please try again.");
+  if (!response.ok) {
+    throw toApiError(
+      body,
+      "Something went wrong. Please try again.",
+      parseRetryAfter(response.headers.get("Retry-After")),
+    );
+  }
   return body as T;
 }
 

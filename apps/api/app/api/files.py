@@ -20,6 +20,18 @@ router = APIRouter(prefix="/api", tags=["files"])
 CHUNK_SIZE = 1024 * 1024
 
 
+async def _ensure_room(storage: LocalStorage, settings: Settings) -> None:
+    """Refuse new uploads while temporary storage is full, so uploads cannot fill the disk."""
+    used = await run_in_threadpool(storage.used_bytes)
+    if used >= settings.max_storage_mb * 1024 * 1024:
+        raise AppError(
+            "storage_full",
+            "The server is busy right now. Please try again in a few minutes.",
+            503,
+            {"Retry-After": "60"},
+        )
+
+
 async def _stream_to_disk(file: UploadFile, path: Path, settings: Settings) -> tuple[int, bytes]:
     """Write the upload to disk in chunks, enforcing the size limit. Returns (size, first bytes)."""
     size = 0
@@ -51,6 +63,7 @@ async def upload_file(
     settings: Settings = Depends(get_settings),
     storage: LocalStorage = Depends(get_storage),
 ) -> FileInfo:
+    await _ensure_room(storage, settings)
     file_id = storage.new_id()
     path = storage.data_path("uploads", file_id)
 
@@ -92,6 +105,7 @@ async def upload_locked_pdf(
     storage: LocalStorage = Depends(get_storage),
 ) -> FileInfo:
     """Upload for the Unlock tool only: a password-protected PDF, kept apart from normal uploads."""
+    await _ensure_room(storage, settings)
     file_id = storage.new_id()
     path = storage.data_path("locked", file_id)
 

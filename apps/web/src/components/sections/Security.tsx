@@ -28,7 +28,7 @@ const ITEMS: { icon: typeof Lock; title: string; text: string; status: Status }[
   {
     icon: Gauge,
     title: "Size and rate limits",
-    text: "File size and page limits are enforced today. Per-user rate limiting is planned before launch.",
+    text: "File size, page and request-rate limits are enforced per connection address. Per-account limits arrive with user accounts.",
     status: "In progress",
   },
   {

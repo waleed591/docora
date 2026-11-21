@@ -2,6 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from app.config import get_settings
+from app.core.ratelimit import RateLimiter
 from app.engines.office import LibreOffice, find_libreoffice
 from app.engines.ocr import Tesseract, find_tesseract
 from app.jobs.manager import JobManager
@@ -16,7 +17,12 @@ def get_storage() -> LocalStorage:
 
 @lru_cache
 def get_job_manager() -> JobManager:
-    return JobManager()
+    return JobManager(max_pending=get_settings().max_pending_jobs)
+
+
+@lru_cache
+def get_rate_limiter() -> RateLimiter:
+    return RateLimiter()
 
 
 @lru_cache

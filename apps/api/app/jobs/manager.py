@@ -1,6 +1,7 @@
 import logging
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -39,19 +40,27 @@ class JobManager:
     implementation can replace it later without changing the API routes.
     """
 
-    def __init__(self, workers: int = 2) -> None:
+    def __init__(self, workers: int = 2, max_pending: int = 50) -> None:
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="job")
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
+        self._max_pending = max_pending
 
     def submit(self, tool: str, work: Callable[[], StoredFile]) -> Job:
-        from app.storage.local import LocalStorage  # local import keeps modules decoupled
-
-        job = Job(id=LocalStorage.new_id(), tool=tool, status=JobStatus.QUEUED, created_at=time.time())
         with self._lock:
+            pending = sum(1 for j in self._jobs.values() if j.status in (JobStatus.QUEUED, JobStatus.RUNNING))
+            if pending >= self._max_pending:
+                raise AppError(
+                    "server_busy",
+                    "The server is busy right now. Please try again in a minute.",
+                    503,
+                    {"Retry-After": "30"},
+                )
+            job = Job(id=uuid.uuid4().hex, tool=tool, status=JobStatus.QUEUED, created_at=time.time())
             self._jobs[job.id] = job
+            snapshot = replace(job)
         self._pool.submit(self._run, job.id, work)
-        return replace(job)
+        return snapshot
 
     def get(self, job_id: str) -> Job:
         with self._lock:

@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,13 @@ class Settings(BaseSettings):
     max_pdf_pages: int = 500
     max_total_pages: int = 1000
     file_ttl_minutes: int = 60
+
+    # Abuse protection
+    rate_limit_enabled: bool = True
+    rate_limit_multiplier: float = Field(default=1.0, gt=0, le=100)  # 0.5 is twice as strict, 2 is twice as generous
+    trust_proxy_headers: bool = False  # only turn on behind a proxy you control
+    max_pending_jobs: int = 50  # queued plus running, across all users
+    max_storage_mb: int = 2048  # uploads are refused while temporary storage is above this
 
     # Text recognition (OCR)
     tesseract_cmd: str | None = None  # full path to tesseract.exe; auto-detected when blank

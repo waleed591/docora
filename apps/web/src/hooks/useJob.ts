@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getJob, type JobInfo } from "@/lib/api";
+import { ApiError, getJob, type JobInfo } from "@/lib/api";
 
 export type JobPhase =
   | { kind: "idle" }
@@ -10,6 +10,21 @@ export type JobPhase =
   | { kind: "failed"; message: string };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Check a job's status. If the server asks us to slow down, wait as long as it says, then try again. */
+async function fetchJob(jobId: string): Promise<JobInfo> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await getJob(jobId);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "rate_limited" && attempt < 5) {
+        await sleep(Math.min(err.retryAfter ?? 5, 30) * 1000);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
 
 export function useJob() {
   const [phase, setPhase] = useState<JobPhase>({ kind: "idle" });
@@ -37,7 +52,7 @@ export function useJob() {
           setPhase({ kind: "processing", label: job.status === "queued" ? labels.queued : labels.running });
           await sleep(600);
           if (id !== runId.current) return;
-          job = await getJob(job.id);
+          job = await fetchJob(job.id);
         }
         if (id !== runId.current) return;
         setPhase(
