@@ -1,6 +1,6 @@
 # Project status
 
-Last updated after the image tools batch. Backend test suite: 124 passing.
+Last updated after the security hardening batch. Backend test suite: 165 passing.
 
 ## Working (built, automated tests, and checked in the browser with real files)
 
@@ -13,6 +13,9 @@ Last updated after the image tools batch. Backend test suite: 124 passing.
 - Temporary storage with automatic expiry (default 60 minutes).
 - Background jobs with real status (queued, running, succeeded, failed). No fake progress.
 - Safe error messages. Failures are logged on the server, and users never see paths or stack traces.
+- Abuse protection: per-address rate limits in seven buckets (Unlock and the OCR and Office tools are the strictest),
+  request size caps applied before a body is stored, a cap on queued and running jobs, a cap on temporary storage,
+  and security headers on the API and the website. The tool screens wait out a rate limit instead of failing.
 
 **Live tools (28)**
 - PDF (12): Merge, Split, Compress, Rotate, Delete pages, Extract pages, Reorder pages, Add page numbers, Add
@@ -38,19 +41,29 @@ Last updated after the image tools batch. Backend test suite: 124 passing.
 
 **Platform**
 - User accounts, dashboard, processing history, usage limits, AI credits, subscriptions, admin, teams (Phase 6).
-- Rate limiting (Phase 7).
-- Redis job queue (jobs currently live in memory).
+- Per-account limits (the current limits are per connection address only).
+- Redis job queue and Redis-backed rate limiting (both currently live in memory).
 - Object storage backend (only local disk exists).
 - Mobile device testing, accessibility audit, performance audit, deployment preparation (Phase 7).
 
 ## Known limitations
 
 **General**
-- Jobs are held in memory, so restarting the backend loses them.
+- Jobs and rate-limit counters are held in memory, so restarting the backend loses them, and they do not work across
+  several server processes.
 - "Stop waiting" stops the page polling but does not cancel the job on the server.
 - Only two jobs run at once. OCR and Office conversion are slow, so a few of them can delay every other tool.
 - OCR and Office conversion run as programs started by the main API process, with no sandbox.
 - Run the backend without `--reload` on Windows.
+
+**Abuse protection**
+- Limits are per connection address. People behind one network share a limit, and someone with many addresses can get
+  around it. There is no cap on running jobs per address, only the global cap.
+- `TRUST_PROXY_HEADERS` must stay off unless the API sits behind a proxy you control, because otherwise a client can
+  fake its address and dodge the limits.
+- The API sends a restrictive Content-Security-Policy, but the Next.js pages do not have one yet.
+- The 503 responses for a busy server and full storage protect the machine but are not a queue: the person has to
+  try again.
 
 **PDF tools**
 - Text-based PDFs (statements, tickets) shrink only a few percent when compressed. Scans and photo-heavy PDFs shrink
@@ -90,20 +103,21 @@ Last updated after the image tools batch. Backend test suite: 124 passing.
 ## Homepage copy to reconcile before any public launch
 
 - **Security section:** each item is marked Built, In progress or Planned. Keep it in step with the code, for
-  example update "Isolated processing" once separate workers exist.
+  example update "Isolated processing" once separate workers exist. The request-rate limits item says "per connection
+  address", which matches the code today.
 - **Pricing:** all prices and limits are placeholders, and the plans list features that are not built yet (AI,
   batch, teams). Payments are disabled.
 - **Privacy policy and terms:** not written. They are required before launch.
 
 ## Before deploying publicly (minimum)
 
-1. Rate limiting on every endpoint, with stricter limits on Unlock (password guessing) and on OCR and Office
-   conversion (CPU cost).
-2. HTTPS everywhere (passwords travel in request bodies).
-3. Real processing isolation: LibreOffice and Tesseract parse untrusted files, so they need a separate worker or
+1. HTTPS everywhere (passwords travel in request bodies), and a decision on `TRUST_PROXY_HEADERS` that matches the real
+   proxy setup.
+2. Real processing isolation: LibreOffice and Tesseract parse untrusted files, so they need a separate worker or
    container with no network access, CPU and memory limits, and automatic restarts. Also a malware-scanning decision.
-4. Redis-backed jobs and shared storage so more than one server process can run.
-5. Authentication and per-user limits.
+3. Redis-backed jobs, rate limits and shared storage so more than one server process can run.
+4. Authentication and per-account limits.
+5. A Content-Security-Policy for the Next.js pages.
 6. Privacy policy, terms, and a retention policy that matches the code.
 7. Security review, accessibility audit and load testing.
 8. Legal review of dependency licences. Tesseract, LibreOffice (MPL) and the Python libraries in use were chosen as
