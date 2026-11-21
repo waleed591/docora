@@ -9,6 +9,8 @@ import { cn } from "@/lib/cn";
 
 export interface ReadyState {
   files: UploadedFile[];
+  /** The browser's own copy of each file, in the same order as files. Used for previews. */
+  sources?: File[];
   uploading: boolean;
 }
 
@@ -18,6 +20,7 @@ interface Item {
   size: number;
   status: "uploading" | "ready" | "error";
   progress: number;
+  local: File;
   uploaded?: UploadedFile;
   error?: string;
 }
@@ -45,8 +48,10 @@ export function MultiFileUpload({ onChange, accept, prompt, reorderable = false,
   });
 
   useEffect(() => {
+    const ready = items.filter((i) => i.status === "ready" && i.uploaded);
     onChangeRef.current({
-      files: items.flatMap((i) => (i.status === "ready" && i.uploaded ? [i.uploaded] : [])),
+      files: ready.map((i) => i.uploaded as UploadedFile),
+      sources: ready.map((i) => i.local),
       uploading: items.some((i) => i.status === "uploading"),
     });
   }, [items]);
@@ -69,7 +74,10 @@ export function MultiFileUpload({ onChange, accept, prompt, reorderable = false,
       const key = nextKey.current++;
       const controller = new AbortController();
       controllers.current.set(key, controller);
-      setItems((prev) => [...prev, { key, name: file.name, size: file.size, status: "uploading", progress: 0 }]);
+      setItems((prev) => [
+        ...prev,
+        { key, name: file.name, size: file.size, status: "uploading", progress: 0, local: file },
+      ]);
 
       uploadFile(file, (p) => patch(key, { progress: p }), controller.signal)
         .then((uploaded) => patch(key, { status: "ready", progress: 1, uploaded, name: uploaded.name }))

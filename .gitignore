@@ -22,3 +22,6 @@ apps/api/data/
 .DS_Store
 Thumbs.db
 .vscode/*.log
+apps/web/public/pdfjs/
+
+apps/web/public/pdfjs/

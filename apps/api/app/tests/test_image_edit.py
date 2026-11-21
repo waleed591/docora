@@ -76,7 +76,7 @@ def test_compress_jpeg_makes_a_noisy_photo_smaller(client):
 
 
 def test_compress_png_with_transparency_keeps_it(client):
-    picture = noisy((200, 200), "RGBA")
+    picture = noisy((200, 200), "RGB").convert("RGBA")  # noisy colours, fully opaque
     picture.paste((0, 0, 0, 0), (0, 0, 50, 50))  # a fully transparent corner
     source = upload(client, encoded(picture, "PNG"), "logo.png")
 

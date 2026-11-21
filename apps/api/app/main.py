@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import files, image_tools, job_routes, ocr_tools, office_tools, pdf_tools, tools
+from app.api import assemble_tools, files, image_tools, job_routes, ocr_tools, office_tools, pdf_tools, tools
 from app.config import get_settings
 from app.core.errors import AppError
 from app.core.middleware import BodySizeLimitMiddleware, RateLimitMiddleware, SecurityHeadersMiddleware
@@ -38,7 +38,7 @@ async def lifespan(_: FastAPI):
     task.cancel()
 
 
-app = FastAPI(title=f"{settings.app_name} API", version="0.7.0", docs_url="/docs", lifespan=lifespan)
+app = FastAPI(title=f"{settings.app_name} API", version="0.8.0", docs_url="/docs", lifespan=lifespan)
 
 
 def _resolve(dependency):
@@ -83,6 +83,7 @@ app.include_router(pdf_tools.router)
 app.include_router(ocr_tools.router)
 app.include_router(office_tools.router)
 app.include_router(image_tools.router)
+app.include_router(assemble_tools.router)
 app.include_router(job_routes.router)
 
 

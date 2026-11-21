@@ -109,7 +109,7 @@ apps/
       deps.py            Shared storage, job manager, Tesseract and LibreOffice
       schemas.py         Response models
       api/               HTTP routes: files, tools, pdf_tools, ocr_tools, office_tools, image_tools, job_routes
-      core/              Errors, file-type detection, filename safety
+      core/              Errors, file-type detection, filename safety, rate limiting and request middleware
       engines/           The processing code: pdf, pdf_edit, images, image_edit, render, ocr, office
       jobs/              Background job manager
       storage/           Temporary file storage
@@ -158,6 +158,41 @@ All backend settings live in `apps/api/.env` (see `.env.example`). Never commit 
 | `OCR_TIMEOUT_SECONDS` | 120 | Time allowed per OCR page |
 | `LIBREOFFICE_CMD` | auto-detect | Full path to `soffice.exe` |
 | `OFFICE_TIMEOUT_SECONDS` | 120 | Time allowed per Office conversion |
+| `RATE_LIMIT_ENABLED` | true | Turns request rate limiting on or off |
+| `RATE_LIMIT_MULTIPLIER` | 1.0 | Scales every rate limit. 0.5 is twice as strict, 2 is twice as generous |
+| `TRUST_PROXY_HEADERS` | false | Believe `X-Forwarded-For`. Only enable behind a proxy you control |
+| `MAX_PENDING_JOBS` | 50 | Jobs queued or running at once, across all users |
+| `MAX_STORAGE_MB` | 2048 | New uploads are refused while temporary storage is above this |
+| `RATE_LIMIT_ENABLED` | true | Turns request rate limiting on or off |
+| `RATE_LIMIT_MULTIPLIER` | 1.0 | Scales every rate limit. 0.5 is twice as strict, 2 is twice as generous |
+| `TRUST_PROXY_HEADERS` | false | Believe `X-Forwarded-For`. Only enable behind a proxy you control |
+| `MAX_PENDING_JOBS` | 50 | Jobs queued or running at once, across all users |
+| `MAX_STORAGE_MB` | 2048 | New uploads are refused while temporary storage is above this |
+| `RATE_LIMIT_ENABLED` | true | Turns request rate limiting on or off |
+| `RATE_LIMIT_MULTIPLIER` | 1.0 | Scales every rate limit. 0.5 is twice as strict, 2 is twice as generous |
+| `TRUST_PROXY_HEADERS` | false | Believe `X-Forwarded-For`. Only enable behind a proxy you control |
+| `MAX_PENDING_JOBS` | 50 | Jobs queued or running at once, across all users |
+| `MAX_STORAGE_MB` | 2048 | New uploads are refused while temporary storage is above this |
+| `RATE_LIMIT_ENABLED` | true | Turns request rate limiting on or off |
+| `RATE_LIMIT_MULTIPLIER` | 1.0 | Scales every rate limit. 0.5 is twice as strict, 2 is twice as generous |
+| `TRUST_PROXY_HEADERS` | false | Believe `X-Forwarded-For`. Only enable behind a proxy you control |
+| `MAX_PENDING_JOBS` | 50 | Jobs queued or running at once, across all users |
+| `MAX_STORAGE_MB` | 2048 | New uploads are refused while temporary storage is above this |
+| `RATE_LIMIT_ENABLED` | true | Turns request rate limiting on or off |
+| `RATE_LIMIT_MULTIPLIER` | 1.0 | Scales every rate limit. 0.5 is twice as strict, 2 is twice as generous |
+| `TRUST_PROXY_HEADERS` | false | Believe `X-Forwarded-For`. Only enable behind a proxy you control |
+| `MAX_PENDING_JOBS` | 50 | Jobs queued or running at once, across all users |
+| `MAX_STORAGE_MB` | 2048 | New uploads are refused while temporary storage is above this |
+| `RATE_LIMIT_ENABLED` | true | Turns request rate limiting on or off |
+| `RATE_LIMIT_MULTIPLIER` | 1.0 | Scales every rate limit. 0.5 is twice as strict, 2 is twice as generous |
+| `TRUST_PROXY_HEADERS` | false | Believe `X-Forwarded-For`. Only enable behind a proxy you control |
+| `MAX_PENDING_JOBS` | 50 | Jobs queued or running at once, across all users |
+| `MAX_STORAGE_MB` | 2048 | New uploads are refused while temporary storage is above this |
+| `RATE_LIMIT_ENABLED` | true | Turns request rate limiting on or off |
+| `RATE_LIMIT_MULTIPLIER` | 1.0 | Scales every rate limit. 0.5 is twice as strict, 2 is twice as generous |
+| `TRUST_PROXY_HEADERS` | false | Believe `X-Forwarded-For`. Only enable behind a proxy you control |
+| `MAX_PENDING_JOBS` | 50 | Jobs queued or running at once, across all users |
+| `MAX_STORAGE_MB` | 2048 | New uploads are refused while temporary storage is above this |
 
 Expired files are removed by a sweep every five minutes. LibreOffice keeps its settings profile in
 `DATA_DIR/lo-profile`, which the sweep does not touch.

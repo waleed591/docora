@@ -1,146 +1,202 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, Loader2 } from "lucide-react";
-import { buttonStyles } from "@/components/ui/button-styles";
-import { ResultCard } from "@/components/tools/ResultCard";
-import { SingleFileUpload } from "@/components/tools/SingleFileUpload";
-import { useJob } from "@/hooks/useJob";
-import { API_URL, startSplit, type UploadedFile } from "@/lib/api";
-import { cn } from "@/lib/cn";
+import { Loader2 } from "lucide-react";
+import { TONE_SWATCHES } from "@/components/pdf/PageThumbnail";
+import { SplitPartsGrid } from "@/components/pdf/SplitPartsGrid";
+import { Field, inputClass } from "@/components/tools/fields";
+import { OptionCards } from "@/components/tools/OptionCards";
+import { SinglePdfTool } from "@/components/tools/SinglePdfTool";
+import { usePdfDocument } from "@/hooks/usePdfDocument";
+import { startSplit, type UploadedFile } from "@/lib/api";
+import { parsePageList } from "@/lib/pdf/page-ranges";
+import { cutsToRanges, parseRangeList, partIndexFor, partOfPageByCuts } from "@/lib/pdf/split-parts";
 
-type Mode = "ranges" | "each";
+type Mode = "cut" | "ranges" | "each";
 
-export function SplitTool() {
-  const [file, setFile] = useState<UploadedFile | null>(null);
-  const [mode, setMode] = useState<Mode>("ranges");
-  const [ranges, setRanges] = useState("");
-  const [uploaderKey, setUploaderKey] = useState(0);
-  const { phase, run, reset } = useJob();
+const MODES = [
+  { value: "cut" as Mode, title: "Choose where to cut", text: "Click between pages to start a new part." },
+  { value: "ranges" as Mode, title: "Custom page ranges", text: "Type the pages for each part." },
+  { value: "each" as Mode, title: "Every page", text: "One PDF per page." },
+];
 
-  const busy = phase.kind === "processing";
-  const canSplit = !!file && !busy && (mode === "each" || ranges.trim().length > 0);
+interface OptionsProps {
+  file: UploadedFile;
+  localFile: File | null;
+  busy: boolean;
+  mode: Mode;
+  onMode: (mode: Mode) => void;
+  cuts: ReadonlySet<number>;
+  onCuts: (cuts: ReadonlySet<number>) => void;
+  rangesText: string;
+  onRangesText: (text: string) => void;
+}
 
-  function split() {
-    if (!file) return;
-    void run(() => startSplit(file.id, mode, ranges), {
-      queued: "Waiting in the queue…",
-      running: "Splitting your PDF…",
-    });
+function SplitOptions({ file, localFile, busy, mode, onMode, cuts, onCuts, rangesText, onRangesText }: OptionsProps) {
+  const state = usePdfDocument(localFile);
+  const [cutText, setCutText] = useState("");
+  const total = file.pages ?? 0;
+  const ranges = mode === "ranges" ? parseRangeList(rangesText, total) : null;
+
+  const partFor = (page: number): number | null => {
+    if (mode === "each") return page - 1;
+    if (mode === "cut") return partOfPageByCuts(page, cuts);
+    return ranges ? partIndexFor(page, ranges) : null;
+  };
+
+  function toggleCut(page: number) {
+    const next = new Set(cuts);
+    if (next.has(page)) next.delete(page);
+    else next.add(page);
+    onCuts(next);
   }
 
-  function startOver() {
-    reset();
-    setFile(null);
-    setRanges("");
-    setUploaderKey((k) => k + 1);
-  }
-
-  if (phase.kind === "done") {
-    const { job } = phase;
-    return (
-      <ResultCard
-        title="Your files are ready"
-        message="Your PDF has been split. Several parts are bundled into a ZIP file."
-        downloadHref={`${API_URL}${job.download_url}`}
-        downloadLabel={`Download ${job.result_name ?? "result"}`}
-        resetLabel="Split another PDF"
-        onReset={startOver}
-      />
-    );
-  }
-
-  const options: { value: Mode; title: string; text: string }[] = [
-    { value: "ranges", title: "By page ranges", text: "Each range becomes its own PDF." },
-    { value: "each", title: "Every page", text: "One PDF per page." },
-  ];
+  const partLabels =
+    mode === "cut"
+      ? cutsToRanges(cuts, total).split(", ")
+      : mode === "ranges" && ranges
+        ? ranges.map(([start, end]) => (start === end ? `${start}` : `${start}-${end}`))
+        : [];
 
   return (
-    <div className="space-y-5">
-      <SingleFileUpload key={uploaderKey} onChange={setFile} disabled={busy} />
+    <>
+      <OptionCards name="split-mode" value={mode} options={MODES} onChange={onMode} columns={3} />
 
-      {file && (
-        <fieldset disabled={busy} className="space-y-3 rounded-2xl border border-border bg-surface p-5 shadow-card">
-          <legend className="px-1 text-sm font-semibold">How to split</legend>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {options.map((o) => (
-              <label
-                key={o.value}
-                className={cn(
-                  "cursor-pointer rounded-xl border p-4 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--ring)]",
-                  mode === o.value ? "border-accent bg-accent-soft" : "border-border hover:bg-surface-2",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="split-mode"
-                  value={o.value}
-                  checked={mode === o.value}
-                  onChange={() => setMode(o.value)}
-                  className="sr-only"
-                />
-                <span className="block text-sm font-medium">{o.title}</span>
-                <span className="mt-0.5 block text-sm text-muted">{o.text}</span>
-              </label>
-            ))}
-          </div>
+      {total < 2 && <p className="text-sm text-muted">This document has only one page, so there is nothing to split.</p>}
 
-          {mode === "ranges" && (
-            <div className="pt-1">
-              <label htmlFor="ranges" className="block text-sm font-medium">
-                Pages to extract
-              </label>
-              <input
-                id="ranges"
-                type="text"
-                value={ranges}
-                onChange={(e) => setRanges(e.target.value)}
-                placeholder="1-3, 5, 8-10"
-                autoComplete="off"
-                className="mt-2 h-11 w-full rounded-xl border border-border bg-background px-4 text-sm placeholder:text-muted/70"
-              />
-              <p className="mt-2 text-xs text-muted">
-                This document has {file.pages} page{file.pages === 1 ? "" : "s"}. Separate ranges with commas.
-              </p>
-            </div>
-          )}
-        </fieldset>
+      {mode === "ranges" && (
+        <Field
+          id="split-ranges"
+          label="Pages for each part"
+          hint={
+            ranges === null
+              ? "Enter pages like 1-3, 5, within the length of the document."
+              : `This document has ${total} pages. Each range becomes its own PDF.`
+          }
+        >
+          <input
+            id="split-ranges"
+            type="text"
+            value={rangesText}
+            onChange={(e) => onRangesText(e.target.value)}
+            placeholder="1-3, 5, 8-10"
+            autoComplete="off"
+            className={inputClass}
+          />
+        </Field>
       )}
 
-      <div aria-live="polite">
-        {phase.kind === "failed" && (
-          <div className="flex items-start gap-3 rounded-xl border border-red-500/40 bg-red-500/5 px-4 py-3 text-sm">
-            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-500" aria-hidden />
-            <p>{phase.message}</p>
-          </div>
-        )}
-      </div>
+      {mode === "each" && <p className="text-sm text-muted">Every page becomes its own PDF, bundled into a ZIP file.</p>}
 
-      <div className="flex flex-col items-center gap-3">
-        {busy ? (
-          <div className="flex flex-col items-center gap-3">
-            <p className="flex items-center gap-2 text-sm font-medium" role="status">
-              <Loader2 className="h-4 w-4 animate-spin text-accent-text motion-reduce:animate-none" aria-hidden />
-              {phase.label}
+      {mode === "cut" && state.status !== "ready" && state.status !== "loading" && (
+        <Field
+          id="split-cuts"
+          label="Cut after these pages"
+          hint="Page previews aren't available, so type the pages after which to cut, for example 3, 5."
+        >
+          <input
+            id="split-cuts"
+            type="text"
+            value={cutText}
+            onChange={(e) => {
+              setCutText(e.target.value);
+              onCuts(parsePageList(e.target.value, Math.max(total - 1, 0)) ?? new Set());
+            }}
+            autoComplete="off"
+            className={inputClass}
+          />
+        </Field>
+      )}
+
+      {partLabels.length > 0 && (
+        <p className="text-sm text-muted" aria-live="polite">
+          {partLabels.length} part{partLabels.length === 1 ? "" : "s"}:{" "}
+          {partLabels.slice(0, 12).map((label, index) => (
+            <span key={index} className="mr-2 inline-flex items-center gap-1 whitespace-nowrap">
+              <span aria-hidden className={`inline-block h-2 w-2 rounded-full ${TONE_SWATCHES[index % TONE_SWATCHES.length]}`} />
+              pages {label}
+            </span>
+          ))}
+          {partLabels.length > 12 ? "…" : null}
+        </p>
+      )}
+
+      {state.status === "loading" && (
+        <p role="status" className="flex items-center gap-2 text-sm text-muted">
+          <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
+          Preparing page previews…
+        </p>
+      )}
+      {state.status === "ready" && (
+        <>
+          {mode === "cut" && (
+            <p className="text-xs text-muted">
+              Press <strong>Cut here</strong> under a page to start a new part after it. Parts get their own colour.
             </p>
-            <button type="button" onClick={reset} className={buttonStyles({ variant: "ghost", size: "sm" })}>
-              Stop waiting
-            </button>
-          </div>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={split}
-              disabled={!canSplit}
-              className={buttonStyles({ size: "lg", className: "w-full sm:w-auto sm:min-w-56" })}
-            >
-              {phase.kind === "failed" ? "Try again" : "Split PDF"}
-            </button>
-            {!file && <p className="text-sm text-muted">Add a PDF to get started.</p>}
-          </>
-        )}
-      </div>
-    </div>
+          )}
+          <SplitPartsGrid
+            doc={state.doc}
+            partFor={partFor}
+            cuts={mode === "cut" ? cuts : undefined}
+            onToggleCut={mode === "cut" ? toggleCut : undefined}
+            disabled={busy}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+export function SplitTool() {
+  const [mode, setMode] = useState<Mode>("cut");
+  const [cuts, setCuts] = useState<ReadonlySet<number>>(new Set());
+  const [rangesText, setRangesText] = useState("");
+  const [total, setTotal] = useState<number | null>(null);
+
+  const canRun =
+    mode === "each"
+      ? (total ?? 0) > 1
+      : mode === "cut"
+        ? cuts.size > 0
+        : (parseRangeList(rangesText, total ?? 0)?.length ?? 0) > 0;
+
+  return (
+    <SinglePdfTool
+      sourcePreview={false}
+      start={(file) =>
+        mode === "each"
+          ? startSplit(file.id, "each", "")
+          : startSplit(file.id, "ranges", mode === "cut" ? cutsToRanges(cuts, file.pages ?? 0) : rangesText)
+      }
+      canRun={canRun}
+      runLabel="Split PDF"
+      busyLabel="Splitting your PDF…"
+      doneTitle="Your files are ready"
+      doneMessage={(_file, job) =>
+        job.result_name?.endsWith(".zip")
+          ? "Your PDF has been split. The parts are bundled into a ZIP file."
+          : "Your pages are ready."
+      }
+      resetLabel="Split another PDF"
+      onFileChange={(file) => {
+        setTotal(file?.pages ?? null);
+        setCuts(new Set());
+        setRangesText("");
+      }}
+      optionsTitle="How to split"
+      options={(file, localFile, busy) => (
+        <SplitOptions
+          file={file}
+          localFile={localFile}
+          busy={busy}
+          mode={mode}
+          onMode={setMode}
+          cuts={cuts}
+          onCuts={setCuts}
+          rangesText={rangesText}
+          onRangesText={setRangesText}
+        />
+      )}
+    />
   );
 }

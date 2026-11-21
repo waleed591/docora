@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { buttonStyles } from "@/components/ui/button-styles";
+import { PdfResultPreview } from "@/components/pdf/PdfResultPreview";
+import { PdfSourcePreview } from "@/components/pdf/PdfSourcePreview";
 import { ResultCard } from "@/components/tools/ResultCard";
 import { SingleFileUpload } from "@/components/tools/SingleFileUpload";
 import { useJob } from "@/hooks/useJob";
@@ -16,7 +18,8 @@ interface Props {
   doneMessage: (file: UploadedFile, job: JobInfo) => string;
   resetLabel: string;
   canRun?: boolean;
-  options?: (file: UploadedFile) => React.ReactNode;
+  /** localFile is the browser's own copy of the chosen file, for previews. busy is true while a job runs. */
+  options?: (file: UploadedFile, localFile: File | null, busy: boolean) => React.ReactNode;
   optionsTitle?: string;
   onFileChange?: (file: UploadedFile | null) => void;
   onReset?: () => void;
@@ -24,6 +27,10 @@ interface Props {
   uploadPrompt?: string;
   accept?: string;
   emptyHint?: string;
+  /** Show thumbnails of the real result when it is a PDF. On by default. */
+  previewResult?: boolean;
+  /** Show a strip of thumbnails of the chosen PDF before the options. On by default. Tools with their own page view turn it off. */
+  sourcePreview?: boolean;
 }
 
 export function SinglePdfTool({
@@ -42,12 +49,16 @@ export function SinglePdfTool({
   uploadPrompt,
   accept,
   emptyHint = "Add a PDF to get started.",
+  previewResult = true,
+  sourcePreview = true,
 }: Props) {
   const [file, setFile] = useState<UploadedFile | null>(null);
+  const [localFile, setLocalFile] = useState<File | null>(null);
   const [uploaderKey, setUploaderKey] = useState(0);
   const { phase, run, reset } = useJob();
 
   const busy = phase.kind === "processing";
+  const localIsPdf = localFile !== null && /\.pdf$/i.test(localFile.name);
 
   function handleFile(next: UploadedFile | null) {
     setFile(next);
@@ -62,20 +73,25 @@ export function SinglePdfTool({
   function startOver() {
     reset();
     handleFile(null);
+    setLocalFile(null);
     onReset?.();
     setUploaderKey((k) => k + 1);
   }
 
   if (phase.kind === "done" && file) {
+    const resultUrl = `${API_URL}${phase.job.download_url}`;
+    const isPdf = (phase.job.result_name ?? "").toLowerCase().endsWith(".pdf");
     return (
       <ResultCard
         title={doneTitle}
         message={doneMessage(file, phase.job)}
-        downloadHref={`${API_URL}${phase.job.download_url}`}
+        downloadHref={resultUrl}
         downloadLabel={`Download ${phase.job.result_name ?? "result.pdf"}`}
         resetLabel={resetLabel}
         onReset={startOver}
-      />
+      >
+        {previewResult && isPdf && <PdfResultPreview url={resultUrl} />}
+      </ResultCard>
     );
   }
 
@@ -84,16 +100,19 @@ export function SinglePdfTool({
       <SingleFileUpload
         key={uploaderKey}
         onChange={handleFile}
+        onFileSelected={setLocalFile}
         disabled={busy}
         endpoint={uploadEndpoint}
         prompt={uploadPrompt}
         accept={accept}
       />
 
+      {file && sourcePreview && localIsPdf && localFile && <PdfSourcePreview file={localFile} />}
+
       {file && options && (
         <fieldset disabled={busy} className="space-y-4 rounded-2xl border border-border bg-surface p-5 shadow-card">
           <legend className="px-1 text-sm font-semibold">{optionsTitle}</legend>
-          {options(file)}
+          {options(file, localFile, busy)}
         </fieldset>
       )}
 
