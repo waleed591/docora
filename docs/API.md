@@ -32,9 +32,9 @@ Limits are counted per client address and kept in memory, so they reset when the
 | heavy | `ocr-pdf`, `image-to-text`, `office-to-pdf` | 20 per 10 minutes |
 | unlock | `unlock-pdf` (every attempt is a password guess) | 10 per 10 minutes |
 | polling | `GET /api/jobs/{job_id}` | 300 per minute |
-| downloads | `GET /api/jobs/{job_id}/download` | 60 per minute |
+| downloads | `GET /api/jobs/{job_id}/download` and `/preview` | 60 per minute |
 | reads | other `GET /api/...` routes | 120 per minute |
-
+| thumbnails | `GET /api/jobs/{job_id}/thumbnails` and `/thumbnails/{page}` | 240 per minute |
 `/health` and `/docs` are not limited.
 
 A request over its limit returns `429` with a `Retry-After` header (seconds) and the usual error shape:
@@ -95,8 +95,21 @@ errors above.
 job fails, `error_code` and `error_message` describe why. `404 job_not_found` if the job has expired.
 
 ### `GET /api/jobs/{job_id}/download`
-Returns the result file (PDF, image, ZIP or plain text, depending on the tool). `409 job_not_ready` if the job has not
-succeeded. `404` if the job or file has expired.
+Returns the result file (PDF, image, ZIP or plain text, depending on the tool) as an attachment. `409 job_not_ready`
+if the job has not succeeded. `404` if the job or file has expired.
+
+### `GET /api/jobs/{job_id}/preview`
+The result for on-screen viewing: the same file as the download, but served inline instead of as an attachment.
+Only PDF results are served (`400 not_previewable` otherwise), and `409 job_not_ready` until the job has succeeded.
+The website uses this address for result previews, because some browser extensions block any address containing
+"download".
+### `GET /api/jobs/{job_id}/thumbnails`
+For a PDF result, returns `{ "pages": 5 }`. Same errors as `/preview`.
+
+### `GET /api/jobs/{job_id}/thumbnails/{page}`
+One page (numbered from 1) of a PDF result as a PNG image with its longest side at 320 pixels, drawn by the server from
+the actual result file with the page's rotation applied. `404 invalid_page` beyond the last page. The website's result
+preview uses these two routes, so the browser never has to download the whole PDF just to show a few thumbnails.
 
 ## Tools
 
@@ -108,6 +121,7 @@ All tool routes are `POST /api/tools/<name>` with a JSON body and return a job. 
 | Route | Body | Result |
 | --- | --- | --- |
 | `merge-pdf` | `file_ids` (2 to 20 PDFs, in order) | `merged.pdf` |
+| `assemble-pdf` | `items`: an ordered list of `{ file_id, page, rotation }` (up to 1000 pages from up to 20 uploaded PDFs; `rotation` is 0, 90, 180 or 270, added clockwise to the page's own). A page may appear more than once | `merged.pdf` for several files, or `<name>-organized.pdf` for one. Errors: `invalid_page`, `too_many_pages`, `too_many_files` |
 | `split-pdf` | `file_id`, `mode` (`ranges` or `each`), `ranges` (required for `ranges`) | PDF, or `split.zip` for several parts |
 | `compress-pdf` | `file_id`, `level` (`low`, `recommended`, `strong`) | `<name>-compressed.pdf`. The job fails with `already_optimised` if it cannot get smaller |
 | `rotate-pdf` | `file_id`, `angle` (90, 180, 270), `pages` (optional, default all) | `<name>-rotated.pdf` |
@@ -119,6 +133,9 @@ All tool routes are `POST /api/tools/<name>` with a JSON body and return a job. 
 | `protect-pdf` | `file_id`, `password` (4 to 128 characters) | `<name>-protected.pdf`, AES-256 encrypted |
 | `unlock-pdf` | `file_id` (from `/api/uploads/locked`), `password` | `<name>-unlocked.pdf`. The job fails with `wrong_password` if incorrect |
 | `pdf-metadata` | `file_id`, `title`, `author`, `subject`, `keywords` (blank clears a field) | `<name>-updated.pdf` |
+
+`assemble-pdf` builds the output page by page from the pages you list, so bookmarks, internal links and form fields
+from the source files are not carried over. The Merge PDF page uses it. `merge-pdf` remains available and unchanged.
 
 `page-numbers` options: `position` is `bottom-left`, `bottom-center`, `bottom-right`, `top-left`, `top-center` or
 `top-right`. `format` is `number`, `page_n`, `page_n_of_total` or `n_of_total`. `start` is 1 to 9999. `skip_first`

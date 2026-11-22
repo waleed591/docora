@@ -99,3 +99,44 @@ def render_pages_to_pngs(input_path: Path, pages: list[int], dpi: int, out_dir: 
         logger.exception("render_pages_to_pngs failed")
         raise AppError("render_failed", "This PDF couldn't be read. It may be damaged.", 422) from exc
     return paths
+
+
+def count_pdf_pages(input_path: Path) -> int:
+    """The number of pages in a PDF, as the renderer sees it."""
+    try:
+        with _PDFIUM_LOCK:
+            document = pdfium.PdfDocument(str(input_path))
+            try:
+                return len(document)
+            finally:
+                document.close()
+    except Exception as exc:
+        raise AppError("preview_failed", "This PDF can't be previewed.", 422) from exc
+
+
+def render_thumbnail_png(input_path: Path, page_number: int, longest_side: int) -> bytes:
+    """One page as a PNG, scaled so its longest side is longest_side pixels. Page rotation is applied."""
+    try:
+        with _PDFIUM_LOCK:
+            document = pdfium.PdfDocument(str(input_path))
+            try:
+                if page_number < 1 or page_number > len(document):
+                    raise AppError("invalid_page", "That page doesn't exist in this document.", 404)
+                page = document[page_number - 1]
+                try:
+                    width, height = page.get_size()
+                    scale = longest_side / max(width, height)
+                    image = page.render(scale=scale).to_pil().convert("RGB")
+                finally:
+                    page.close()
+            finally:
+                document.close()
+    except AppError:
+        raise
+    except Exception as exc:
+        logger.exception("render_thumbnail_png failed")
+        raise AppError("preview_failed", "This page couldn't be previewed.", 422) from exc
+
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return buffer.getvalue()

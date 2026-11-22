@@ -20,6 +20,7 @@ RULES: dict[str, Rule] = {
     "unlock": Rule(10, 600),  # every attempt is a password guess
     "poll": Rule(300, 60),
     "download": Rule(60, 60),
+    "thumbnail": Rule(240, 60),  # a result preview asks for up to nine small images at once
     "read": Rule(120, 60),
 }
 
@@ -37,7 +38,9 @@ def classify(method: str, path: str) -> str | None:
     if not path.startswith("/api/"):
         return None  # health check and the interactive docs
     if method in ("GET", "HEAD"):
-        if path.endswith("/download"):
+        if "/thumbnails" in path:
+            return "thumbnail"
+        if path.endswith("/download") or path.endswith("/preview"):
             return "download"
         if path.startswith("/api/jobs/"):
             return "poll"
