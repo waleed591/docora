@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { buttonStyles } from "@/components/ui/button-styles";
-import { PdfResultPreview } from "@/components/pdf/PdfResultPreview";
 import { PdfSourcePreview } from "@/components/pdf/PdfSourcePreview";
 import { ResultCard } from "@/components/tools/ResultCard";
 import { SingleFileUpload } from "@/components/tools/SingleFileUpload";
@@ -27,8 +26,10 @@ interface Props {
   uploadPrompt?: string;
   accept?: string;
   emptyHint?: string;
-  /** Show thumbnails of the real result when it is a PDF. On by default. */
+  /** Show a preview of the real result (PDF pages or images). On by default. */
   previewResult?: boolean;
+  /** Extra content on the result screen, such as a size comparison. */
+  resultExtra?: (file: UploadedFile, job: JobInfo) => React.ReactNode;
   /** Show a strip of thumbnails of the chosen PDF before the options. On by default. Tools with their own page view turn it off. */
   sourcePreview?: boolean;
 }
@@ -50,6 +51,7 @@ export function SinglePdfTool({
   accept,
   emptyHint = "Add a PDF to get started.",
   previewResult = true,
+  resultExtra,
   sourcePreview = true,
 }: Props) {
   const [file, setFile] = useState<UploadedFile | null>(null);
@@ -79,18 +81,17 @@ export function SinglePdfTool({
   }
 
   if (phase.kind === "done" && file) {
-    const resultUrl = `${API_URL}${phase.job.download_url}`;
-    const isPdf = (phase.job.result_name ?? "").toLowerCase().endsWith(".pdf");
     return (
       <ResultCard
         title={doneTitle}
         message={doneMessage(file, phase.job)}
-        downloadHref={resultUrl}
+        downloadHref={`${API_URL}${phase.job.download_url}`}
         downloadLabel={`Download ${phase.job.result_name ?? "result.pdf"}`}
         resetLabel={resetLabel}
         onReset={startOver}
+        preview={previewResult}
       >
-        {previewResult && isPdf && <PdfResultPreview url={resultUrl} />}
+        {resultExtra?.(file, phase.job)}
       </ResultCard>
     );
   }

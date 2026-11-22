@@ -17,6 +17,7 @@ export function ProtectTool() {
     <SinglePdfTool
       start={(file) => startProtect(file.id, password)}
       canRun={valid}
+      previewResult={false}
       runLabel="Protect PDF"
       busyLabel="Encrypting your PDF…"
       doneTitle="Your PDF is protected"

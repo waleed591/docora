@@ -157,13 +157,15 @@ def _apply_overlay(input_path: Path, output_path: Path, draw: Draw) -> None:
 
 
 def add_page_numbers(
-    input_path: Path, output_path: Path, position: str, fmt: str, start: int, skip_first: bool
+    input_path: Path, output_path: Path, position: str, fmt: str, start: int, skip_first: bool, preview_index: int = 0, preview_total: int | None = None
 ) -> None:
     vertical, horizontal = position.split("-")
     size = 10
     margin = 28
 
     def draw(pdf: canvas.Canvas, index: int, total: int, width: float, height: float) -> None:
+        index += preview_index  # the page's true position when drawing a one-page preview
+        total = preview_total if preview_total is not None else total
         if skip_first and index == 0:
             return
         number = start + (index - 1 if skip_first else index)

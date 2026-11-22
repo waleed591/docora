@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { LivePreview } from "@/components/pdf/LivePreview";
 import { Field, inputClass } from "@/components/tools/fields";
 import { SinglePdfTool } from "@/components/tools/SinglePdfTool";
 import { startPageNumbers, type NumberFormat, type NumberPosition } from "@/lib/api";
+import { fetchPreviewImage } from "@/lib/preview-api";
 
 const POSITIONS: { value: NumberPosition; label: string }[] = [
   { value: "bottom-center", label: "Bottom centre" },
@@ -32,6 +34,7 @@ export function PageNumbersTool() {
 
   return (
     <SinglePdfTool
+      sourcePreview={false}
       start={(file) => startPageNumbers(file.id, { position, format, start, skipFirst })}
       canRun={startValid}
       runLabel="Add page numbers"
@@ -39,8 +42,23 @@ export function PageNumbersTool() {
       doneTitle="Your pages are numbered"
       doneMessage={() => "Page numbers have been added to your PDF."}
       resetLabel="Number another PDF"
-      options={() => (
+      options={(file) => (
         <>
+          <LivePreview
+            caption="Preview, drawn by the same code that makes your file"
+            enabled={startValid}
+            idleMessage="Enter a start number from 1 to 9999 to see the preview."
+            pages={file.pages ?? 1}
+            requestKey={JSON.stringify([position, format, start, skipFirst])}
+            load={(page, signal) =>
+              fetchPreviewImage(
+                "/api/tools/page-numbers/preview",
+                { file_id: file.id, position, format, start, skip_first: skipFirst, page },
+                signal,
+              )
+            }
+          />
+
           <div className="grid gap-4 sm:grid-cols-2">
             <Field id="number-position" label="Position">
               <select

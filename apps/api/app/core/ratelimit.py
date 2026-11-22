@@ -16,6 +16,7 @@ class Rule:
 RULES: dict[str, Rule] = {
     "upload": Rule(60, 60),
     "tools": Rule(60, 60),
+    "preview": Rule(120, 60),  # live previews redraw while someone adjusts options
     "heavy": Rule(20, 600),  # OCR and Office conversion cost the most CPU
     "unlock": Rule(10, 600),  # every attempt is a password guess
     "poll": Rule(300, 60),
@@ -38,7 +39,7 @@ def classify(method: str, path: str) -> str | None:
     if not path.startswith("/api/"):
         return None  # health check and the interactive docs
     if method in ("GET", "HEAD"):
-        if "/thumbnails" in path:
+        if "/thumbnails" in path or "/images" in path:
             return "thumbnail"
         if path.endswith("/download") or path.endswith("/preview"):
             return "download"
@@ -46,6 +47,8 @@ def classify(method: str, path: str) -> str | None:
             return "poll"
         return "read"
     if method == "POST":
+        if path.endswith("/preview"):
+            return "preview"
         if path in UPLOAD_PATHS:
             return "upload"
         if path == "/api/tools/unlock-pdf":

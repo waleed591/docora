@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { LivePreview } from "@/components/pdf/LivePreview";
 import { Field, inputClass } from "@/components/tools/fields";
 import { OptionCards } from "@/components/tools/OptionCards";
 import { SinglePdfTool } from "@/components/tools/SinglePdfTool";
 import { startWatermark, type WatermarkOptions } from "@/lib/api";
+import { fetchPreviewImage } from "@/lib/preview-api";
 
 type Layout = WatermarkOptions["layout"];
 type Size = WatermarkOptions["size"];
@@ -34,18 +36,36 @@ export function WatermarkTool() {
   const [color, setColor] = useState<Color>("grey");
   const [opacity, setOpacity] = useState(30);
 
+  const trimmed = text.trim();
+
   return (
     <SinglePdfTool
-      start={(file) => startWatermark(file.id, { text: text.trim(), layout, size, color, opacity })}
-      canRun={text.trim().length > 0}
+      sourcePreview={false}
+      start={(file) => startWatermark(file.id, { text: trimmed, layout, size, color, opacity })}
+      canRun={trimmed.length > 0}
       runLabel="Add watermark"
       busyLabel="Adding your watermark…"
       doneTitle="Your PDF is watermarked"
       doneMessage={() => "The watermark has been added to every page."}
       resetLabel="Watermark another PDF"
       onReset={() => setText("")}
-      options={() => (
+      options={(file) => (
         <>
+          <LivePreview
+            caption="Preview, drawn by the same code that makes your file"
+            enabled={trimmed.length > 0}
+            idleMessage="Type the watermark text to see how it will look."
+            pages={file.pages ?? 1}
+            requestKey={JSON.stringify([trimmed, layout, size, color, opacity])}
+            load={(page, signal) =>
+              fetchPreviewImage(
+                "/api/tools/watermark-pdf/preview",
+                { file_id: file.id, text: trimmed, layout, size, color, opacity, page },
+                signal,
+              )
+            }
+          />
+
           <Field
             id="watermark-text"
             label="Watermark text"

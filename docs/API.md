@@ -34,7 +34,8 @@ Limits are counted per client address and kept in memory, so they reset when the
 | polling | `GET /api/jobs/{job_id}` | 300 per minute |
 | downloads | `GET /api/jobs/{job_id}/download` and `/preview` | 60 per minute |
 | reads | other `GET /api/...` routes | 120 per minute |
-| thumbnails | `GET /api/jobs/{job_id}/thumbnails` and `/thumbnails/{page}` | 240 per minute |
+GET /api/jobs/{job_id}/thumbnails, /thumbnails/{page}, /images and /images/{index}
+| previews | `POST /api/tools/.../preview` | 120 per minute |
 `/health` and `/docs` are not limited.
 
 A request over its limit returns `429` with a `Retry-After` header (seconds) and the usual error shape:
@@ -111,6 +112,13 @@ One page (numbered from 1) of a PDF result as a PNG image with its longest side 
 the actual result file with the page's rotation applied. `404 invalid_page` beyond the last page. The website's result
 preview uses these two routes, so the browser never has to download the whole PDF just to show a few thumbnails.
 
+### `GET /api/jobs/{job_id}/images`
+For a result that is an image, or a ZIP containing images, lists them: `{ "images": [ { "index": 0, "name": "doc-page-1.png" } ] }`
+(up to 200). A result that holds anything else, such as a PDF or a ZIP of PDFs, returns `400 not_previewable`.
+
+### `GET /api/jobs/{job_id}/images/{index}`
+One image from that list, served inline. `404 invalid_image` beyond the end of the list.
+
 ## Tools
 
 All tool routes are `POST /api/tools/<name>` with a JSON body and return a job. Wrong file kinds return
@@ -143,6 +151,16 @@ leaves the first page unnumbered.
 
 `watermark-pdf` options: `layout` is `diagonal` or `horizontal`, `size` is `small`, `medium` or `large`, and `color`
 is `grey`, `red` or `blue`.
+
+### Live previews
+
+| Route | Body | Result |
+| --- | --- | --- |
+| `watermark-pdf/preview` | The `watermark-pdf` body plus `page` (default 1) | A PNG of that page as it will look |
+| `page-numbers/preview` | The `page-numbers` body plus `page` (default 1) | A PNG of that page, with the number it will really get |
+
+These run the same code as the real tools on a single page, so the preview matches the result. Errors are the same as
+the real tools, plus `400 invalid_page` for a page beyond the end of the document.
 
 Invalid page lists return `400 invalid_range`.
 
