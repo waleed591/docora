@@ -2,12 +2,12 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.config import Settings, get_settings
 from app.core.errors import AppError
 from app.deps import get_job_manager, get_storage
-from app.engines.assemble import assemble_pdf
+from app.engines.assemble import AssembleItem, assemble_pdf
 from app.jobs.manager import JobManager
 from app.schemas import JobInfo, job_to_info
 from app.storage.local import LocalStorage, StoredFile
@@ -18,9 +18,22 @@ MAX_FILES = 20
 
 
 class PageItem(BaseModel):
-    file_id: str
-    page: int = Field(ge=1, le=100000)
+    """A page of an uploaded PDF (file_id and page), or a blank page (blank)."""
+
+    file_id: str | None = None
+    page: int | None = Field(default=None, ge=1, le=100000)
     rotation: Literal[0, 90, 180, 270] = 0  # added clockwise to the page's own rotation
+    blank: Literal["match", "a4", "letter"] | None = None
+
+    @model_validator(mode="after")
+    def exactly_one_kind(self) -> "PageItem":
+        names_a_page = self.file_id is not None or self.page is not None
+        if self.blank is not None:
+            if names_a_page:
+                raise ValueError("a blank page cannot also name a page of a file")
+        elif self.file_id is None or self.page is None:
+            raise ValueError("a page needs both file_id and page, or blank")
+        return self
 
 
 class AssembleRequest(BaseModel):
@@ -41,7 +54,11 @@ def assemble_route(
             400,
         )
 
-    ids = list(dict.fromkeys(item.file_id for item in body.items))  # unique, in order of first use
+    real = [item for item in body.items if item.blank is None]
+    if not real:
+        raise AppError("no_source_pages", "Keep at least one page from your documents.", 400)
+
+    ids = list(dict.fromkeys(item.file_id for item in real))  # unique, in order of first use
     if len(ids) > MAX_FILES:
         raise AppError("too_many_files", f"You can combine at most {MAX_FILES} files at a time.", 400)
 
@@ -50,7 +67,7 @@ def assemble_route(
         if stored.kind != "pdf":
             raise AppError("wrong_file_type", f"\u201c{stored.name}\u201d is not a PDF.", 400)
 
-    for item in body.items:
+    for item in real:
         stored = files[item.file_id]
         if item.page > (stored.pages or 0):
             raise AppError(
@@ -60,7 +77,10 @@ def assemble_route(
             )
 
     sources = {file_id: storage.data_path("uploads", file_id) for file_id in ids}
-    items = [(item.file_id, item.page, item.rotation) for item in body.items]
+    items = [
+        AssembleItem(file_id=item.file_id, page=item.page, rotation=item.rotation, blank=item.blank)
+        for item in body.items
+    ]
     if len(ids) > 1:
         out_name = "merged.pdf"
     else:

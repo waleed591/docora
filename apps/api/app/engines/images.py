@@ -13,9 +13,14 @@ MAX_IMAGE_PIXELS = 50_000_000  # per image
 MAX_TOTAL_PIXELS = 80_000_000  # per job
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS  # Pillow raises DecompressionBombError at 2x this
 
-A4_PORTRAIT = (1240, 1754)  # A4 at 150 DPI
-A4_MARGIN = 60
 PDF_DPI = 150.0
+PAGE_PX = {"a4": (1240, 1754), "letter": (1275, 1650)}  # portrait sizes in pixels at 150 DPI
+MARGIN_PX = {"none": 0, "small": 38, "medium": 75, "large": 150}  # 0, 0.25, 0.5 and 1 inch
+ROTATIONS = {
+    90: Image.Transpose.ROTATE_270,  # clockwise quarter turns
+    180: Image.Transpose.ROTATE_180,
+    270: Image.Transpose.ROTATE_90,
+}
 
 EXTENSIONS = {"jpeg": ".jpg", "png": ".png", "webp": ".webp"}
 PILLOW_FORMATS = {"jpeg": "JPEG", "png": "PNG", "webp": "WEBP"}
@@ -86,27 +91,51 @@ def _open(path: Path, keep_alpha: bool) -> Image.Image:
     return image.convert("RGB")
 
 
-def _fit_a4(image: Image.Image) -> Image.Image:
-    width, height = image.size
-    page = A4_PORTRAIT if height >= width else (A4_PORTRAIT[1], A4_PORTRAIT[0])
-    box = (page[0] - 2 * A4_MARGIN, page[1] - 2 * A4_MARGIN)
-    scale = min(box[0] / width, box[1] / height, 1.0)  # shrink to fit, never enlarge
-    new_size = (max(1, round(width * scale)), max(1, round(height * scale)))
-    if new_size != image.size:
-        image = image.resize(new_size, Image.Resampling.LANCZOS)
-    canvas = Image.new("RGB", page, (255, 255, 255))
-    canvas.paste(image, ((page[0] - new_size[0]) // 2, (page[1] - new_size[1]) // 2))
-    return canvas
+def _layout_page(image: Image.Image, page_size: str, orientation: str, margin: str) -> Image.Image:
+    """Place an image on its page. "image" makes the page the size of the image plus its margin."""
+    pad = MARGIN_PX[margin]
+    white = (255, 255, 255)
+
+    if page_size == "image":
+        if pad == 0:
+            return image
+        page = Image.new("RGB", (image.width + 2 * pad, image.height + 2 * pad), white)
+        page.paste(image, (pad, pad))
+        return page
+
+    portrait_width, portrait_height = PAGE_PX[page_size]
+    landscape = image.width > image.height if orientation == "auto" else orientation == "landscape"
+    page_width, page_height = (portrait_height, portrait_width) if landscape else (portrait_width, portrait_height)
+
+    box_width, box_height = page_width - 2 * pad, page_height - 2 * pad
+    scale = min(box_width / image.width, box_height / image.height, 1.0)  # shrink to fit, never enlarge
+    size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+    if size != image.size:
+        image = image.resize(size, Image.Resampling.LANCZOS)
+
+    page = Image.new("RGB", (page_width, page_height), white)
+    page.paste(image, ((page_width - size[0]) // 2, (page_height - size[1]) // 2))
+    return page
 
 
-def images_to_pdf(inputs: list[Path], output: Path, page_size: str) -> int:
+def images_to_pdf(
+    inputs: list[Path],
+    output: Path,
+    page_size: str = "image",
+    orientation: str = "auto",
+    margin: str = "none",
+    rotations: list[int] | None = None,
+) -> int:
     """Combine images into one PDF, one image per page. Returns the page count."""
     _check_total_pixels(inputs)
+    angles = rotations or [0] * len(inputs)
     try:
         pages = []
-        for path in inputs:
+        for path, angle in zip(inputs, angles):
             image = _open(path, keep_alpha=False)
-            pages.append(_fit_a4(image) if page_size == "a4" else image)
+            if angle:
+                image = image.transpose(ROTATIONS[angle])
+            pages.append(_layout_page(image, page_size, orientation, margin))
         pages[0].save(output, "PDF", save_all=True, append_images=pages[1:], resolution=PDF_DPI)
     except AppError:
         raise

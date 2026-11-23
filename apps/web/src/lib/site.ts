@@ -1,5 +1,5 @@
 import {
-  ArrowUpDown, CalendarDays, Crop, Droplets, Eraser, FileImage, FileOutput,
+  ArrowUpDown, CalendarDays, LayoutGrid, Crop, Droplets, Eraser, FileImage, FileOutput,
   FileSearch, FileSpreadsheet, FileText, FileX, GitCompare, Hash,
   Image as ImageIcon, Info, Languages, Lock, Maximize2, Merge, MessageSquare,
   Minimize2, Presentation, Receipt, RefreshCw, RotateCw, ScanText, Scissors,
@@ -46,7 +46,7 @@ const ALL_TOOLS: Tool[] = [
   t("rotate-pdf", "Rotate PDF", "Rotate selected or all pages.", RotateCw, "PDF tools"),
   t("delete-pages", "Delete pages", "Remove pages you don't need.", FileX, "PDF tools"),
   t("extract-pages", "Extract pages", "Pull specific pages into a new PDF.", FileOutput, "PDF tools"),
-  t("reorder-pages", "Reorder pages", "Drag pages into a new order.", ArrowUpDown, "PDF tools"),
+ t("organize-pages", "Organize pages", "Rearrange, rotate, duplicate and insert pages visually.", LayoutGrid, "PDF tools", true),
   t("protect-pdf", "Protect PDF", "Lock a PDF with a password.", Lock, "PDF tools"),
   t("unlock-pdf", "Unlock PDF", "Remove a password from a PDF you have access to.", Unlock, "PDF tools"),
   t("watermark-pdf", "Add watermark", "Stamp text or an image on every page.", Droplets, "PDF tools"),
@@ -93,7 +93,7 @@ const ALL_TOOLS: Tool[] = [
 const LIVE_SLUGS = new Set([
   "merge-pdf", "split-pdf", "compress-pdf",
   "pdf-to-jpg", "pdf-to-png", "jpg-to-pdf", "png-to-pdf",
-  "jpg-to-png", "png-to-jpg", "webp-convert",   "rotate-pdf", "delete-pages", "extract-pages", "reorder-pages",
+  "jpg-to-png", "png-to-jpg", "webp-convert",   "rotate-pdf", "organize-pages", "delete-pages", "extract-pages", "reorder-pages",
   "page-numbers", "watermark-pdf", "protect-pdf", "unlock-pdf", "pdf-metadata", "ocr-pdf", "searchable-pdf", "image-to-text", "word-to-pdf", "excel-to-pdf", "powerpoint-to-pdf", "compress-image", "resize-image", "crop-image",
 ]);
 

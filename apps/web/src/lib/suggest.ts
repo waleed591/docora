@@ -43,7 +43,7 @@ const SINGLE_PDF = [
   "rotate-pdf",
   "delete-pages",
   "extract-pages",
-  "reorder-pages",
+"organize-pages",
   "page-numbers",
   "watermark-pdf",
   "protect-pdf",

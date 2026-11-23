@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.config import Settings, get_settings
 from app.core.errors import AppError
@@ -44,7 +44,16 @@ class PdfToImagesRequest(BaseModel):
 
 class ImagesToPdfRequest(BaseModel):
     file_ids: list[str] = Field(min_length=1, max_length=20)
-    page_size: Literal["image", "a4"] = "image"
+    page_size: Literal["image", "a4", "letter"] = "image"
+    orientation: Literal["auto", "portrait", "landscape"] = "auto"
+    margin: Literal["none", "small", "medium", "large"] = "none"
+    rotations: list[Literal[0, 90, 180, 270]] | None = None  # clockwise, one per image
+
+    @model_validator(mode="after")
+    def rotations_match_images(self) -> "ImagesToPdfRequest":
+        if self.rotations is not None and len(self.rotations) != len(self.file_ids):
+            raise ValueError("rotations must list one angle per image")
+        return self
 
 
 class ConvertImagesRequest(BaseModel):
@@ -232,7 +241,9 @@ def images_to_pdf_route(
         out_id = storage.new_id()
         out_path = storage.data_path("results", out_id)
         try:
-            pages = images_to_pdf(inputs, out_path, body.page_size)
+            pages = images_to_pdf(
+                inputs, out_path, body.page_size, body.orientation, body.margin, body.rotations or [0] * len(inputs)
+            )
         except Exception:
             out_path.unlink(missing_ok=True)
             raise

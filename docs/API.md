@@ -129,7 +129,7 @@ All tool routes are `POST /api/tools/<name>` with a JSON body and return a job. 
 | Route | Body | Result |
 | --- | --- | --- |
 | `merge-pdf` | `file_ids` (2 to 20 PDFs, in order) | `merged.pdf` |
-| `assemble-pdf` | `items`: an ordered list of `{ file_id, page, rotation }` (up to 1000 pages from up to 20 uploaded PDFs; `rotation` is 0, 90, 180 or 270, added clockwise to the page's own). A page may appear more than once | `merged.pdf` for several files, or `<name>-organized.pdf` for one. Errors: `invalid_page`, `too_many_pages`, `too_many_files` |
+| `assemble-pdf` | `items`: an ordered list, up to 1000 pages from up to 20 uploaded PDFs. Each item is either a page `{ file_id, page, rotation }` (`rotation` 0, 90, 180 or 270, added clockwise to the page's own) or a blank page `{ blank }` where `blank` is `match` (the size of the page before it, or after it if first), `a4` or `letter`. A page may appear more than once | `merged.pdf` for several files, or `<name>-organized.pdf` for one. Errors: `invalid_page`, `too_many_pages`, `too_many_files`, `no_source_pages` (only blank pages) |
 | `split-pdf` | `file_id`, `mode` (`ranges` or `each`), `ranges` (required for `ranges`) | PDF, or `split.zip` for several parts |
 | `compress-pdf` | `file_id`, `level` (`low`, `recommended`, `strong`) | `<name>-compressed.pdf`. The job fails with `already_optimised` if it cannot get smaller |
 | `rotate-pdf` | `file_id`, `angle` (90, 180, 270), `pages` (optional, default all) | `<name>-rotated.pdf` |
@@ -158,6 +158,7 @@ is `grey`, `red` or `blue`.
 | --- | --- | --- |
 | `watermark-pdf/preview` | The `watermark-pdf` body plus `page` (default 1) | A PNG of that page as it will look |
 | `page-numbers/preview` | The `page-numbers` body plus `page` (default 1) | A PNG of that page, with the number it will really get |
+| `images-to-pdf/preview` | The `images-to-pdf` body plus `index` (which image, default 0) | A PNG of that image on its page |
 
 These run the same code as the real tools on a single page, so the preview matches the result. Errors are the same as
 the real tools, plus `400 invalid_page` for a page beyond the end of the document.
@@ -169,7 +170,7 @@ Invalid page lists return `400 invalid_range`.
 | Route | Body | Result |
 | --- | --- | --- |
 | `pdf-to-images` | `file_id`, `format` (`jpg`, `png`), `dpi` (72, 150, 300), `pages` (optional, default all) | One image, or `<name>-images.zip` for several pages. Maximum 100 pages per run (`too_many_pages_for_export`) |
-| `images-to-pdf` | `file_ids` (1 to 20 images, in order), `page_size` (`image`, `a4`) | One PDF, one image per page |
+| `images-to-pdf` | `file_ids` (1 to 20 images, in order), `page_size` (`image`, `a4`, `letter`), `orientation` (`auto`, `portrait`, `landscape`; used for `a4` and `letter`), `margin` (`none`, `small` 0.25 in, `medium` 0.5 in, `large` 1 in), `rotations` (optional, one of 0, 90, 180 or 270 clockwise per image) | One PDF, one image per page. With `page_size` `image`, a margin adds a white border around the image |
 | `convert-image` | `file_ids` (1 to 20 images), `target` (`jpeg`, `png`, `webp`), `quality` (40 to 100) | One image, or `converted-images.zip` for several. Transparency becomes white when converting to JPEG |
 | `office-to-pdf` | `file_id` (an uploaded .docx, .xlsx or .pptx), `source` (`word`, `excel` or `powerpoint`, which must match the file) | `<name>.pdf`. The job fails with `conversion_failed`, `office_timeout` or `output_too_long` (over 500 pages) |
 
