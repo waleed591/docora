@@ -29,13 +29,14 @@ Limits are counted per client address and kept in memory, so they reset when the
 | --- | --- | --- |
 | uploads | `POST /api/uploads`, `POST /api/uploads/locked` | 60 per minute |
 | tools | all other `POST /api/tools/...` routes | 60 per minute |
+| previews | `POST /api/tools/.../preview` | 120 per minute |
 | heavy | `ocr-pdf`, `image-to-text`, `office-to-pdf` | 20 per 10 minutes |
 | unlock | `unlock-pdf` (every attempt is a password guess) | 10 per 10 minutes |
 | polling | `GET /api/jobs/{job_id}` | 300 per minute |
 | downloads | `GET /api/jobs/{job_id}/download` and `/preview` | 60 per minute |
+| thumbnails | `GET /api/jobs/{job_id}/thumbnails`, `/thumbnails/{page}`, `/images`, `/images/{index}`, `/text/{page}` | 240 per minute |
 | reads | other `GET /api/...` routes | 120 per minute |
-GET /api/jobs/{job_id}/thumbnails, /thumbnails/{page}, /images and /images/{index}
-| previews | `POST /api/tools/.../preview` | 120 per minute |
+
 `/health` and `/docs` are not limited.
 
 A request over its limit returns `429` with a `Retry-After` header (seconds) and the usual error shape:
@@ -99,25 +100,24 @@ job fails, `error_code` and `error_message` describe why. `404 job_not_found` if
 Returns the result file (PDF, image, ZIP or plain text, depending on the tool) as an attachment. `409 job_not_ready`
 if the job has not succeeded. `404` if the job or file has expired.
 
-### `GET /api/jobs/{job_id}/preview`
-The result for on-screen viewing: the same file as the download, but served inline instead of as an attachment.
-Only PDF results are served (`400 not_previewable` otherwise), and `409 job_not_ready` until the job has succeeded.
-The website uses this address for result previews, because some browser extensions block any address containing
-"download".
-### `GET /api/jobs/{job_id}/thumbnails`
-For a PDF result, returns `{ "pages": 5 }`. Same errors as `/preview`.
+### Previewing a result
 
-### `GET /api/jobs/{job_id}/thumbnails/{page}`
-One page (numbered from 1) of a PDF result as a PNG image with its longest side at 320 pixels, drawn by the server from
-the actual result file with the page's rotation applied. `404 invalid_page` beyond the last page. The website's result
-preview uses these two routes, so the browser never has to download the whole PDF just to show a few thumbnails.
+The website previews results through the routes below instead of fetching the whole PDF, because some browser
+extensions block a PDF fetched by the page. All of them return `409 job_not_ready` until the job has succeeded, and
+`404` if the job or file has expired.
 
-### `GET /api/jobs/{job_id}/images`
-For a result that is an image, or a ZIP containing images, lists them: `{ "images": [ { "index": 0, "name": "doc-page-1.png" } ] }`
-(up to 200). A result that holds anything else, such as a PDF or a ZIP of PDFs, returns `400 not_previewable`.
+| Route | Result |
+| --- | --- |
+| `GET /api/jobs/{job_id}/preview` | The PDF result, served inline instead of as an attachment. `400 not_previewable` for results that are not PDFs |
+| `GET /api/jobs/{job_id}/thumbnails` | For a PDF result, `{ "pages": 5 }` |
+| `GET /api/jobs/{job_id}/thumbnails/{page}` | One page (numbered from 1) as a PNG with its longest side at 320 pixels, drawn from the actual result file with the page's rotation applied. `404 invalid_page` beyond the last page |
+| `GET /api/jobs/{job_id}/text/{page}` | `{ "page": 1, "text": "…", "truncated": false }`: the text held by that page of a PDF result, read back out of the result file, so it is what searching the download would find. Cut off after 50,000 characters (`truncated`). `404 invalid_page` |
+| `GET /api/jobs/{job_id}/images` | For a result that is an image, or a ZIP containing images, `{ "images": [ { "index": 0, "name": "doc-page-1.png" } ] }` (up to 200) |
+| `GET /api/jobs/{job_id}/images/{index}` | One image from that list, served inline. `404 invalid_image` beyond the end of the list |
 
-### `GET /api/jobs/{job_id}/images/{index}`
-One image from that list, served inline. `404 invalid_image` beyond the end of the list.
+`thumbnails`, `thumbnails/{page}` and `text/{page}` return `400 not_previewable` for results that are not PDFs.
+`images` and `images/{index}` return `400 not_previewable` for results that hold no images, such as a PDF, or a ZIP of
+PDFs from Split.
 
 ## Tools
 
@@ -143,7 +143,8 @@ All tool routes are `POST /api/tools/<name>` with a JSON body and return a job. 
 | `pdf-metadata` | `file_id`, `title`, `author`, `subject`, `keywords` (blank clears a field) | `<name>-updated.pdf` |
 
 `assemble-pdf` builds the output page by page from the pages you list, so bookmarks, internal links and form fields
-from the source files are not carried over. The Merge PDF page uses it. `merge-pdf` remains available and unchanged.
+from the source files are not carried over. The Merge PDF and Organize pages tools use it. `merge-pdf` remains
+available and unchanged.
 
 `page-numbers` options: `position` is `bottom-left`, `bottom-center`, `bottom-right`, `top-left`, `top-center` or
 `top-right`. `format` is `number`, `page_n`, `page_n_of_total` or `n_of_total`. `start` is 1 to 9999. `skip_first`
@@ -151,6 +152,8 @@ leaves the first page unnumbered.
 
 `watermark-pdf` options: `layout` is `diagonal` or `horizontal`, `size` is `small`, `medium` or `large`, and `color`
 is `grey`, `red` or `blue`.
+
+Invalid page lists return `400 invalid_range`.
 
 ### Live previews
 
@@ -160,17 +163,16 @@ is `grey`, `red` or `blue`.
 | `page-numbers/preview` | The `page-numbers` body plus `page` (default 1) | A PNG of that page, with the number it will really get |
 | `images-to-pdf/preview` | The `images-to-pdf` body plus `index` (which image, default 0) | A PNG of that image on its page |
 
-These run the same code as the real tools on a single page, so the preview matches the result. Errors are the same as
-the real tools, plus `400 invalid_page` for a page beyond the end of the document.
-
-Invalid page lists return `400 invalid_range`.
+These run the same code as the real tools on a single page or image, so the preview matches the result. Errors are the
+same as the real tools, plus `400 invalid_page` for a page beyond the end of the document and `400 invalid_image`
+for an image index beyond the end of the list.
 
 ### Conversion tools
 
 | Route | Body | Result |
 | --- | --- | --- |
 | `pdf-to-images` | `file_id`, `format` (`jpg`, `png`), `dpi` (72, 150, 300), `pages` (optional, default all) | One image, or `<name>-images.zip` for several pages. Maximum 100 pages per run (`too_many_pages_for_export`) |
-| `images-to-pdf` | `file_ids` (1 to 20 images, in order), `page_size` (`image`, `a4`, `letter`), `orientation` (`auto`, `portrait`, `landscape`; used for `a4` and `letter`), `margin` (`none`, `small` 0.25 in, `medium` 0.5 in, `large` 1 in), `rotations` (optional, one of 0, 90, 180 or 270 clockwise per image) | One PDF, one image per page. With `page_size` `image`, a margin adds a white border around the image |
+| `images-to-pdf` | `file_ids` (1 to 20 images, in order), `page_size` (`image`, `a4`, `letter`), `orientation` (`auto`, `portrait`, `landscape`; used for `a4` and `letter`), `margin` (`none`, `small` 0.25 in, `medium` 0.5 in, `large` 1 in), `rotations` (optional, one of 0, 90, 180 or 270 clockwise per image; its length must match `file_ids`) | One PDF, one image per page. With `page_size` `image`, a margin adds a white border around the image |
 | `convert-image` | `file_ids` (1 to 20 images), `target` (`jpeg`, `png`, `webp`), `quality` (40 to 100) | One image, or `converted-images.zip` for several. Transparency becomes white when converting to JPEG |
 | `office-to-pdf` | `file_id` (an uploaded .docx, .xlsx or .pptx), `source` (`word`, `excel` or `powerpoint`, which must match the file) | `<name>.pdf`. The job fails with `conversion_failed`, `office_timeout` or `output_too_long` (over 500 pages) |
 
@@ -187,9 +189,6 @@ With `skip_text` on, pages that already contain text are kept as they are and on
 Language values are Tesseract codes, and several can be joined with `+` (for example `eng+fra`, up to three).
 Other errors: `invalid_language` (400) for a language that isn't installed, `ocr_timeout`, `ocr_failed` and
 `503 ocr_unavailable` if Tesseract cannot be found.
-
-### `GET /api/tools/ocr-languages`
-Lists the languages installed for text recognition: `{ "languages": [ { "code": "eng", "name": "English" } ] }`.
 
 ### Image tools
 
@@ -216,8 +215,15 @@ megapixels per image and 80 megapixels per job. A request over those limits star
 `crop-image`: coordinates are measured in pixels from the top-left of the image **as displayed**, with any camera
 rotation already applied. An area outside the image returns `400 invalid_crop`.
 
-### `GET /api/tools/pdf-metadata/{file_id}`
-Returns the current `title`, `author`, `subject` and `keywords` of an uploaded PDF.
+### Information routes
+
+These are `GET` routes that return facts about an uploaded file, and they are not jobs.
+
+| Route | Result |
+| --- | --- |
+| `GET /api/tools/ocr-languages` | The languages installed for text recognition: `{ "languages": [ { "code": "eng", "name": "English" } ] }` |
+| `GET /api/tools/pdf-metadata/{file_id}` | The current `title`, `author`, `subject` and `keywords` of an uploaded PDF |
+| `GET /api/tools/office-info/{file_id}` | For an uploaded .docx, .xlsx or .pptx: `{ "kind": "xlsx", "facts": [ { "label": "Sheets", "value": "3" } ] }`. Facts are read from inside the file: title, author and dates, plus Word embedded images, Excel sheet names (and hidden sheets), PowerPoint slide count, speaker-note slides and embedded media. Word page and word counts appear only if the file recorded them. `400 wrong_file_type` for other files, `422 office_damaged` if the file can't be read |
 
 ## System
 

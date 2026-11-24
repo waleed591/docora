@@ -1,6 +1,7 @@
 # Project status
 
-Last updated after the security hardening batch. Backend test suite: 165 passing.
+Last updated after the OCR and Office details batch. Backend test suite: 238 passing.
+The frontend has Vitest unit tests for the page-order, split, range, history and text logic (`npm test`).
 
 ## Working (built, automated tests, and checked in the browser with real files)
 
@@ -13,17 +14,35 @@ Last updated after the security hardening batch. Backend test suite: 165 passing
 - Temporary storage with automatic expiry (default 60 minutes).
 - Background jobs with real status (queued, running, succeeded, failed). No fake progress.
 - Safe error messages. Failures are logged on the server, and users never see paths or stack traces.
-- Abuse protection: per-address rate limits in seven buckets (Unlock and the OCR and Office tools are the strictest),
+- Abuse protection: per-address rate limits in nine buckets (Unlock and the OCR and Office tools are the strictest),
   request size caps applied before a body is stored, a cap on queued and running jobs, a cap on temporary storage,
   and security headers on the API and the website. The tool screens wait out a rate limit instead of failing.
 
-**Live tools (28)**
-- PDF (12): Merge, Split, Compress, Rotate, Delete pages, Extract pages, Reorder pages, Add page numbers, Add
-  watermark, Protect with password, Unlock (with a password you supply), Edit metadata.
+**Live tools (29)**
+- PDF (13): Merge, Split, Compress, Rotate, Delete pages, Extract pages, Reorder pages, Organize pages, Add page
+  numbers, Add watermark, Protect with password, Unlock (with a password you supply), Edit metadata.
 - Conversion (7): PDF to JPG, PDF to PNG, JPG to PDF, PNG to PDF, JPG to PNG, PNG to JPG, WebP converter.
 - Office to PDF (3): Word (.docx), Excel (.xlsx), PowerPoint (.pptx).
 - OCR (3): OCR PDF, Searchable PDF (the same engine on two pages), Image to text. English only for now.
 - Image tools (3): Compress image, Resize image, Crop image (drag-to-select editor with shape presets and numeric fields).
+
+**Previews and visual editing**
+- Page thumbnails for files you add (PDF.js in the browser), with lazy drawing and memory released off-screen.
+- Page picking by thumbnail for Delete, Extract, Rotate (with a rotated preview) and PDF to image.
+- Merge by page: every page of every file, drag-and-drop and arrow reordering, per-page rotate and remove.
+- Split visually: "cut here" between pages, typed ranges that colour pages, or every page.
+- Organize pages: select (click, shift-click, all pages of one file), rotate, duplicate, delete, move earlier or later,
+  move to a position, insert blank pages (A4, Letter or matching the neighbour), drag and drop (a selected group moves
+  together), undo and redo (buttons, Ctrl+Z, Ctrl+Y), and pages brought in from other PDFs.
+- Source strip on every single-PDF tool, showing your document before you choose options.
+- Result previews of the actual output: PDF pages (server-drawn thumbnails), the images a tool made (including the images
+  inside a ZIP), original and compressed sizes drawn to scale for Compress.
+- Live previews drawn by the real tool code: watermark, page numbers (with the page's true number), and the image-to-PDF
+  page layout (page size, orientation, margin, per-image rotation).
+- OCR results shown page by page beside the text the PDF now contains, read back from the result file, with Copy and
+  Copy all text. Image to text shows your image beside the recognised text.
+- Office source details read from inside the file (title, author, dates, sheets and hidden sheets, slide count, embedded
+  images), then the pages of the actual converted PDF.
 
 ## Not built yet
 
@@ -32,19 +51,21 @@ Last updated after the security hardening batch. Backend test suite: 165 passing
   is a reliable approach.
 - Background removal (needs a local machine-learning model).
 - OCR: table extraction.
-- All AI tools: summariser, chat with PDF, invoice and contract extraction, comparison, translation, key dates (Phase 5).
+- All AI tools: summariser, chat with PDF, invoice and contract extraction, comparison, translation, key dates.
 
 **Not on the site yet**
+- The Edit PDF workspace (viewer with zoom, text and image editing, annotations, signatures, redaction). See
+  docs/EDITOR_PLAN.md.
 - Flatten PDF and Repair PDF.
 - Batch OCR.
 - Legacy Office formats (.doc, .xls, .ppt).
 
 **Platform**
-- User accounts, dashboard, processing history, usage limits, AI credits, subscriptions, admin, teams (Phase 6).
+- User accounts, dashboard, processing history, usage limits, AI credits, subscriptions, admin, teams.
 - Per-account limits (the current limits are per connection address only).
 - Redis job queue and Redis-backed rate limiting (both currently live in memory).
 - Object storage backend (only local disk exists).
-- Mobile device testing, accessibility audit, performance audit, deployment preparation (Phase 7).
+- Mobile device testing, accessibility audit, performance audit, deployment preparation.
 
 ## Known limitations
 
@@ -55,6 +76,8 @@ Last updated after the security hardening batch. Backend test suite: 165 passing
 - Only two jobs run at once. OCR and Office conversion are slow, so a few of them can delay every other tool.
 - OCR and Office conversion run as programs started by the main API process, with no sandbox.
 - Run the backend without `--reload` on Windows.
+- Browser extensions such as ad blockers and download managers can block the page from fetching a PDF. Results are
+  therefore previewed through server-drawn images, and only the Download button fetches the file itself.
 
 **Abuse protection**
 - Limits are per connection address. People behind one network share a limit, and someone with many addresses can get
@@ -68,11 +91,22 @@ Last updated after the security hardening batch. Backend test suite: 165 passing
 **PDF tools**
 - Text-based PDFs (statements, tickets) shrink only a few percent when compressed. Scans and photo-heavy PDFs shrink
   much more.
-- Delete, Extract and Reorder rebuild the PDF page by page, so bookmarks, internal links and form fields may be lost.
-- Reorder takes typed page numbers (no thumbnails or drag and drop).
+- Merge, Organize, Delete, Extract and Reorder build the PDF page by page, so bookmarks, internal links and form fields
+  may be lost.
 - Watermarks are text only, in Latin scripts only, in one font.
 - Metadata editing does not update embedded XMP metadata.
 - Unlock only removes a password the user provides. It does not guess or crack passwords.
+- A protected PDF is encrypted, so its result cannot be previewed.
+
+**Previews and Organize**
+- Drag and drop uses the browser's built-in drag, which works with a mouse but not on touch screens. The arrow and
+  button controls cover keyboard and touch.
+- Organize has no "replace page" button. To replace a page, add the new PDF, move its page into position, and delete
+  the old one.
+- Undo history is kept in memory for 100 steps. Adding or removing a file is not an undoable step.
+- Split into several parts produces a ZIP of PDFs, which has no preview.
+- Live previews cost a server render per change, after a short pause, and are rate limited.
+- Result previews show the first eight pages or images.
 
 **Images**
 - Pillow re-encodes photos when building a PDF from images.
@@ -87,14 +121,21 @@ Last updated after the security hardening batch. Backend test suite: 165 passing
 **OCR**
 - OCR is limited to 20 pages per job and 120 seconds per page, and needs Tesseract installed. Only English is
   installed so far.
-- OCR'd pages become images with an invisible text layer, so results can be larger than the original. Accuracy depends
-  on scan quality, and there is no deskewing or image cleanup. Handwriting is not supported.
+- Accuracy depends on scan quality. Light text on a dark background is harder, and list numbers and bullets are often
+  misread (seen on a dark-theme screenshot: bullets read as letters and symbols, some numerals dropped). There is no
+  deskewing or image cleanup. Handwriting is not supported.
+- OCR'd pages become images with an invisible text layer, so results can be larger than the original.
+- The text shown beside each page is the PDF's text layer, so on pages with columns the reading order can differ from
+  what you see. A page's text is cut off after 50,000 characters.
 - OCR progress shows "running" only, not a per-page percentage.
 
 **Office conversion**
 - Needs LibreOffice installed. Limited to 120 seconds, one conversion at a time, and 500 output pages.
 - Uses LibreOffice, so layout can differ from Microsoft Office. Fonts that are not installed on the server are
   substituted. Animations, transitions and embedded video are not included.
+- A picture of the original Word, Excel or PowerPoint document cannot be drawn in the browser, so only facts read from
+  the file are shown before converting. Word page and word counts appear only if the file recorded them, and can be out
+  of date. Sheet names and slide counts are read from the file's structure and are exact.
 - Zip size checks on Office uploads use sizes declared inside the file, which can be forged. The conversion timeout
   and process kill are the real backstop.
 - LibreOffice may fetch external content (such as linked remote images) referenced inside documents. This has not been
@@ -120,5 +161,5 @@ Last updated after the security hardening batch. Backend test suite: 165 passing
 5. A Content-Security-Policy for the Next.js pages.
 6. Privacy policy, terms, and a retention policy that matches the code.
 7. Security review, accessibility audit and load testing.
-8. Legal review of dependency licences. Tesseract, LibreOffice (MPL) and the Python libraries in use were chosen as
-   permissive; Ghostscript and PyMuPDF were avoided as AGPL.
+8. Legal review of dependency licences. Tesseract, LibreOffice (MPL), PDF.js and the Python libraries in use were
+   chosen as permissive; Ghostscript and PyMuPDF were avoided as AGPL.
