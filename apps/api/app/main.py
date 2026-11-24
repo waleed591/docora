@@ -12,9 +12,11 @@ from app.api import (
     image_tools,
     job_routes,
     ocr_tools,
+    office_info,
     office_tools,
     pdf_tools,
     preview_tools,
+    result_text,
     tools,
 )
 from app.config import get_settings
@@ -48,7 +50,7 @@ async def lifespan(_: FastAPI):
     task.cancel()
 
 
-app = FastAPI(title=f"{settings.app_name} API", version="0.9.0", docs_url="/docs", lifespan=lifespan)
+app = FastAPI(title=f"{settings.app_name} API", version="0.10.0", docs_url="/docs", lifespan=lifespan)
 
 
 def _resolve(dependency):
@@ -92,10 +94,12 @@ app.include_router(tools.router)
 app.include_router(pdf_tools.router)
 app.include_router(ocr_tools.router)
 app.include_router(office_tools.router)
+app.include_router(office_info.router)
 app.include_router(image_tools.router)
 app.include_router(assemble_tools.router)
 app.include_router(preview_tools.router)
 app.include_router(job_routes.router)
+app.include_router(result_text.router)
 
 
 @app.get("/health", tags=["system"])

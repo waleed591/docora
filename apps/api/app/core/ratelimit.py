@@ -39,7 +39,7 @@ def classify(method: str, path: str) -> str | None:
     if not path.startswith("/api/"):
         return None  # health check and the interactive docs
     if method in ("GET", "HEAD"):
-        if "/thumbnails" in path or "/images" in path:
+        if "/thumbnails" in path or "/images" in path or "/text/" in path:
             return "thumbnail"
         if path.endswith("/download") or path.endswith("/preview"):
             return "download"

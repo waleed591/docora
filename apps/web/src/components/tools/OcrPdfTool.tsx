@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { OcrResultView } from "@/components/pdf/OcrResultView";
 import { LanguageSelect } from "@/components/tools/LanguageSelect";
 import { SinglePdfTool } from "@/components/tools/SinglePdfTool";
+import { API_URL } from "@/lib/api";
 import { startOcrPdf } from "@/lib/ocr-api";
 
 export function OcrPdfTool() {
@@ -17,6 +19,8 @@ export function OcrPdfTool() {
       doneTitle="Your PDF is searchable"
       doneMessage={() => "Text recognition is complete. You can now search and copy text in the PDF."}
       resetLabel="Recognise another PDF"
+      previewResult={false}
+      resultExtra={(_file, job) => (job.download_url ? <OcrResultView url={`${API_URL}${job.download_url}`} /> : null)}
       options={() => (
         <>
           <LanguageSelect id="ocr-language" value={language} onChange={setLanguage} />

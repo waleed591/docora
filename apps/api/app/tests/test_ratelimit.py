@@ -87,6 +87,8 @@ def test_scaled_limits():
         ("GET", "/api/jobs/abc/thumbnails/1", "thumbnail"),
         ("GET", "/api/jobs/abc/images", "thumbnail"),
         ("GET", "/api/jobs/abc/images/0", "thumbnail"),
+        ("GET", "/api/jobs/abc/text/1", "thumbnail"),
+        ("GET", "/api/tools/office-info/abc", "read"),
         ("POST", "/api/tools/watermark-pdf/preview", "preview"),
         ("POST", "/api/tools/page-numbers/preview", "preview"),
         ("GET", "/api/tools/ocr-languages", "read"),

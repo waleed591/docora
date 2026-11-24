@@ -1,5 +1,6 @@
 "use client";
 
+import { OfficeDetails } from "@/components/tools/OfficeDetails";
 import { SinglePdfTool } from "@/components/tools/SinglePdfTool";
 import { startOfficeToPdf, type OfficeSource } from "@/lib/office-api";
 
@@ -44,9 +45,10 @@ export function OfficeToPdfTool({ source }: { source: OfficeSource }) {
       doneTitle="Your PDF is ready"
       doneMessage={() => copy.doneMessage}
       resetLabel="Convert another file"
-      optionsTitle="Good to know"
-      options={() => (
+      optionsTitle="Your document"
+      options={(file) => (
         <>
+          <OfficeDetails fileId={file.id} name={file.name} size={file.size} />
           <p className="text-sm text-muted">{copy.note}</p>
           <p className="text-xs text-muted">
             Only modern files are supported (.docx, .xlsx, .pptx) and files with macros are refused. For an older .doc,

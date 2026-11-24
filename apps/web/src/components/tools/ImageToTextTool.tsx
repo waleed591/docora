@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Copy, Download, Loader2, RotateCcw } from "lucide-react";
 import { buttonStyles } from "@/components/ui/button-styles";
 import { LanguageSelect } from "@/components/tools/LanguageSelect";
@@ -15,10 +15,19 @@ export function ImageToTextTool() {
   const [uploaderKey, setUploaderKey] = useState(0);
   const [loaded, setLoaded] = useState<{ url: string; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const imageUrlRef = useRef<string | null>(null);
   const { phase, run, reset } = useJob();
 
   const busy = phase.kind === "processing";
   const downloadUrl = phase.kind === "done" ? `${API_URL}${phase.job.download_url}` : null;
+
+  useEffect(
+    () => () => {
+      if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!downloadUrl) return;
@@ -38,6 +47,12 @@ export function ImageToTextTool() {
 
   const text = loaded && loaded.url === downloadUrl ? loaded.text : null;
 
+  function handleSelected(selected: File | null) {
+    if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+    imageUrlRef.current = selected ? URL.createObjectURL(selected) : null;
+    setImageUrl(imageUrlRef.current);
+  }
+
   function go() {
     if (!file) return;
     void run(() => startImageToText(file.id, language), {
@@ -49,6 +64,7 @@ export function ImageToTextTool() {
   function startOver() {
     reset();
     setFile(null);
+    handleSelected(null);
     setCopied(false);
     setUploaderKey((k) => k + 1);
   }
@@ -72,25 +88,35 @@ export function ImageToTextTool() {
             <h2 className="text-xl font-semibold tracking-tight">Your text is ready</h2>
           </div>
 
-          <label htmlFor="recognised-text" className="mt-5 block text-sm font-medium">
-            Recognised text
-          </label>
-          <textarea
-            id="recognised-text"
-            readOnly
-            value={text ?? "Loading the text…"}
-            rows={10}
-            className="mt-2 w-full rounded-xl border border-border bg-background p-4 font-mono text-sm"
-          />
+          <div className="mt-5 grid gap-4 md:grid-cols-2">
+            <div>
+              <p className="text-sm font-medium">Your image</p>
+              {imageUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={imageUrl}
+                  alt="The image you uploaded"
+                  className="mt-2 max-h-96 w-full rounded-xl border border-border bg-white object-contain"
+                />
+              )}
+            </div>
+            <div>
+              <label htmlFor="recognised-text" className="block text-sm font-medium">
+                Recognised text
+              </label>
+              <textarea
+                id="recognised-text"
+                readOnly
+                value={text ?? "Loading the text…"}
+                rows={12}
+                className="mt-2 w-full rounded-xl border border-border bg-background p-4 font-mono text-sm"
+              />
+            </div>
+          </div>
           <p className="mt-2 text-xs text-muted">Check the result for mistakes, especially numbers and names.</p>
 
           <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-            <button
-              type="button"
-              onClick={copy}
-              disabled={!text}
-              className={buttonStyles({ variant: "secondary", size: "lg" })}
-            >
+            <button type="button" onClick={copy} disabled={!text} className={buttonStyles({ variant: "secondary", size: "lg" })}>
               <Copy className="h-4 w-4" aria-hidden />
               {copied ? "Copied" : "Copy text"}
             </button>
@@ -113,6 +139,7 @@ export function ImageToTextTool() {
       <SingleFileUpload
         key={uploaderKey}
         onChange={setFile}
+        onFileSelected={handleSelected}
         disabled={busy}
         accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
         prompt="Drag and drop your image here"
