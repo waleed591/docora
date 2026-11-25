@@ -16,7 +16,7 @@ from app.api import (
     office_tools,
     pdf_tools,
     preview_tools,
-    result_text,
+    result_text, edit_tools,
     tools,
 )
 from app.config import get_settings
@@ -100,6 +100,7 @@ app.include_router(assemble_tools.router)
 app.include_router(preview_tools.router)
 app.include_router(job_routes.router)
 app.include_router(result_text.router)
+app.include_router(edit_tools.router)
 
 
 @app.get("/health", tags=["system"])

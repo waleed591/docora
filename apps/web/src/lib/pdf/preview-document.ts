@@ -116,7 +116,16 @@ export class PreviewDocument {
       },
     };
   }
-
+  /** The size of a page in PDF points, as a reader sees it (with the page's own rotation applied). */
+  async pageSize(pageNumber: number): Promise<{ width: number; height: number }> {
+    const page = await this.pdf.getPage(pageNumber);
+    try {
+      const viewport = page.getViewport({ scale: 1, rotation: page.rotate % 360 });
+      return { width: viewport.width, height: viewport.height };
+    } finally {
+      page.cleanup();
+    }
+  }
   /** Closes the document and stops its background worker. Safe to call more than once. */
   destroy(): void {
     try {

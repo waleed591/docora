@@ -39,3 +39,8 @@ export function mapAll<T>(history: History<T>, change: (state: T) => T): History
     future: history.future.map(change),
   };
 }
+/** Changes the present state without adding a step to undo. Used while typing, so one word is one undo step. */
+export function replace<T>(history: History<T>, next: T): History<T> {
+  if (Object.is(history.present, next)) return history;
+  return { ...history, present: next };
+}

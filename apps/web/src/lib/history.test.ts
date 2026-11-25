@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canRedo, canUndo, commit, createHistory, mapAll, redo, undo } from "./history";
-
+import { canRedo, canUndo, commit, createHistory, mapAll, redo, replace, undo } from "./history";
 describe("history", () => {
   it("records a change and clears the redo trail", () => {
     let history = commit(createHistory(1), 2);
@@ -56,5 +55,17 @@ describe("history", () => {
     expect(changed.past).toEqual([]);
     expect(changed.present).toEqual([1, 9]);
     expect(changed.future).toEqual([[1, 2, 9]]);
+  });
+});
+describe("replace", () => {
+  it("changes the present without adding a step", () => {
+    const history = replace(commit(createHistory(1), 2), 3);
+    expect(history).toEqual({ past: [1], present: 3, future: [] });
+  });
+
+  it("undoes the whole edit in one step, and ignores an unchanged value", () => {
+    const history = replace(commit(createHistory(1), 2), 3);
+    expect(undo(history).present).toBe(1);
+    expect(replace(history, 3)).toBe(history);
   });
 });
