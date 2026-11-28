@@ -1,33 +1,49 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { SelectionOverlay, ShapeGraphic, ShapeHit } from "@/components/editor/ShapeGraphics";
 import { measureBaselineShift } from "@/lib/editor/baseline";
-import { clampPosition } from "@/lib/editor/objects";
+import { isMeaningfulDraft, makeShape, translateObject, type DrawStyle, type ShapeDraft } from "@/lib/editor/objects";
+import { clampPoint, constrainEnd, moveHandle, type HandleId } from "@/lib/editor/shapes";
+import { underlineBars } from "@/lib/editor/text-layout";
+import { measureLine } from "@/lib/editor/text-metrics";
 import { EDITOR_FONT, LINE_HEIGHT } from "@/lib/editor/text-rules";
-import type { EditObject, PageSize } from "@/lib/editor/types";
+import type { EditObject, PageSize, Point, ShapeObject, TextObject, Tool } from "@/lib/editor/types";
 import type { PreviewDocument, RenderJob } from "@/lib/pdf/preview-document";
 import { cn } from "@/lib/cn";
 
 const MAX_CANVAS_SIDE = 4096;
 const RENDER_DELAY_MS = 120;
 const DRAG_THRESHOLD_PX = 3;
+const MIN_POINT_GAP = 0.5; // points; closer samples add nothing to a stroke
 
-export type Tool = "select" | "text";
+const DRAW_KIND: Partial<Record<Tool, ShapeDraft["kind"]>> = {
+  line: "line",
+  arrow: "arrow",
+  rect: "rect",
+  ellipse: "ellipse",
+  pen: "freehand",
+};
 
-export interface DragPreview {
-  id: string;
-  x: number;
-  y: number;
-}
-
-interface Drag {
-  id: string;
+interface MoveDrag {
+  object: EditObject;
   pointerId: number;
   startX: number;
   startY: number;
-  originX: number;
-  originY: number;
   moved: boolean;
+}
+
+interface HandleDrag {
+  object: ShapeObject;
+  handle: HandleId;
+  pointerId: number;
+}
+
+interface DrawState {
+  pointerId: number;
+  kind: ShapeDraft["kind"];
+  start: Point;
+  points: Point[];
 }
 
 interface Props {
@@ -36,18 +52,22 @@ interface Props {
   size: PageSize;
   /** CSS pixels per PDF point. */
   scale: number;
-  /** The objects on this page. */
+  /** The objects on this page, with any drag in progress already applied. */
   objects: readonly EditObject[];
   selectedId: string | null;
-  preview: DragPreview | null;
   tool: Tool;
+  drawStyle: DrawStyle;
   disabled: boolean;
   onAdd: (page: number, x: number, y: number) => void;
+  onCreate: (draft: ShapeDraft) => void;
   onSelect: (id: string | null) => void;
-  onMove: (id: string, x: number, y: number) => void;
-  onPreview: (preview: DragPreview | null) => void;
+  /** While dragging, the object as it would look. Null when the drag ends. */
+  onPreview: (object: EditObject | null) => void;
+  onCommit: (object: EditObject) => void;
   onNudge: (id: string, dx: number, dy: number) => void;
   onDelete: (id: string) => void;
+  /** fresh is true for the first mark erased in a sweep. */
+  onErase: (id: string, fresh: boolean) => void;
   onEditText: () => void;
 }
 
@@ -59,26 +79,41 @@ export function PageView({
   scale,
   objects,
   selectedId,
-  preview,
   tool,
+  drawStyle,
   disabled,
   onAdd,
+  onCreate,
   onSelect,
-  onMove,
   onPreview,
+  onCommit,
   onNudge,
   onDelete,
+  onErase,
   onEditText,
 }: Props) {
   const pageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const dragRef = useRef<Drag | null>(null);
+  const moveRef = useRef<MoveDrag | null>(null);
+  const handleRef = useRef<HandleDrag | null>(null);
+  const drawRef = useRef<DrawState | null>(null);
+  const sweepRef = useRef(false);
   const firstDraw = useRef(true);
   const [failed, setFailed] = useState(false);
+  const [draft, setDraft] = useState<ShapeDraft | null>(null);
   const shift = useMemo(() => measureBaselineShift(), []);
 
   const density = Math.min(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1, 2);
   const target = Math.round(Math.min(Math.max(size.width, size.height) * scale * density, MAX_CANVAS_SIDE));
+
+  const isDrawing = DRAW_KIND[tool] !== undefined;
+  const textInteractive = !disabled && (tool === "select" || tool === "text" || tool === "eraser");
+  const shapeInteractive = !disabled && (tool === "select" || tool === "eraser");
+
+  const shapes = objects.filter((object): object is ShapeObject => object.type !== "text");
+  const texts = objects.filter((object): object is TextObject => object.type === "text");
+  const selectedShape = shapes.find((shape) => shape.id === selectedId) ?? null;
+  const draftObject = useMemo(() => (draft ? makeShape("draft", draft, drawStyle, false) : null), [draft, drawStyle]);
 
   // The page is redrawn when its size on screen changes, after a short pause so zooming stays smooth.
   useEffect(() => {
@@ -104,65 +139,71 @@ export function PageView({
     };
   }, [doc, pageNumber, target]);
 
-  function toPoints(event: React.PointerEvent): { x: number; y: number } | null {
+  // Releasing the button anywhere ends an eraser sweep.
+  useEffect(() => {
+    const stop = () => {
+      sweepRef.current = false;
+    };
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+    return () => {
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    };
+  }, []);
+
+  function pointFrom(event: { clientX: number; clientY: number }): Point | null {
     const page = pageRef.current;
     if (!page) return null;
     const box = page.getBoundingClientRect();
-    return { x: (event.clientX - box.left) / scale, y: (event.clientY - box.top) / scale };
+    if (box.width === 0 || box.height === 0) return null;
+    return clampPoint((event.clientX - box.left) / scale, (event.clientY - box.top) / scale, size);
   }
 
-  function handlePagePointerDown(event: React.PointerEvent<HTMLDivElement>) {
-    if (disabled || event.target !== event.currentTarget) return;
-    if (tool === "text") {
-      const point = toPoints(event);
-      if (point) onAdd(pageNumber, point.x, point.y);
-    } else {
-      onSelect(null);
-    }
-  }
+  /* ---------- moving, erasing and selecting ---------- */
 
-  function handleObjectPointerDown(event: React.PointerEvent<HTMLDivElement>, object: EditObject) {
+  function startMove(event: React.PointerEvent<HTMLElement | SVGElement>, object: EditObject) {
     if (disabled || event.button !== 0) return;
     event.stopPropagation();
     event.preventDefault();
+    if (tool === "eraser") {
+      sweepRef.current = true;
+      onErase(object.id, true);
+      return;
+    }
     event.currentTarget.focus();
     onSelect(object.id);
-    dragRef.current = {
-      id: object.id,
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: object.x,
-      originY: object.y,
-      moved: false,
-    };
+    moveRef.current = { object, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, moved: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
-  function handleObjectPointerMove(event: React.PointerEvent<HTMLDivElement>) {
-    const drag = dragRef.current;
+  function continueMove(event: React.PointerEvent<HTMLElement | SVGElement>) {
+    const drag = moveRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
     if (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
     drag.moved = true;
-    onPreview({ id: drag.id, ...clampPosition(drag.originX + dx / scale, drag.originY + dy / scale, size) });
+    onPreview(translateObject(drag.object, dx / scale, dy / scale, size));
   }
 
-  function handleObjectPointerUp(event: React.PointerEvent<HTMLDivElement>, commit: boolean) {
-    const drag = dragRef.current;
+  function endMove(event: React.PointerEvent<HTMLElement | SVGElement>, commit: boolean) {
+    const drag = moveRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    dragRef.current = null;
+    moveRef.current = null;
     if (commit && drag.moved) {
-      const dx = event.clientX - drag.startX;
-      const dy = event.clientY - drag.startY;
-      const next = clampPosition(drag.originX + dx / scale, drag.originY + dy / scale, size);
-      onMove(drag.id, next.x, next.y);
+      const dx = (event.clientX - drag.startX) / scale;
+      const dy = (event.clientY - drag.startY) / scale;
+      onCommit(translateObject(drag.object, dx, dy, size));
     }
     onPreview(null);
   }
 
-  function handleObjectKeyDown(event: React.KeyboardEvent<HTMLDivElement>, object: EditObject) {
+  function sweepOver(event: React.PointerEvent<HTMLElement | SVGElement>, object: EditObject) {
+    if (tool === "eraser" && sweepRef.current && event.buttons === 1) onErase(object.id, false);
+  }
+
+  function handleObjectKeyDown(event: React.KeyboardEvent<Element>, object: EditObject) {
     if (disabled) return;
     const step = event.shiftKey ? 10 : 1;
     switch (event.key) {
@@ -188,8 +229,10 @@ export function PageView({
         onDelete(object.id);
         break;
       case "Enter":
-        event.preventDefault();
-        onEditText();
+        if (object.type === "text") {
+          event.preventDefault();
+          onEditText();
+        }
         break;
       case "Escape":
         onSelect(null);
@@ -197,63 +240,249 @@ export function PageView({
     }
   }
 
+  /* ---------- resizing with the grab points ---------- */
+
+  function startHandle(event: React.PointerEvent<SVGElement>, handle: HandleId) {
+    if (disabled || event.button !== 0 || !selectedShape) return;
+    event.stopPropagation();
+    event.preventDefault();
+    handleRef.current = { object: selectedShape, handle, pointerId: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function continueHandle(event: React.PointerEvent<SVGElement>) {
+    const drag = handleRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const point = pointFrom(event);
+    const target = drag.object;
+    if (point && target.type !== "freehand") onPreview(moveHandle(target, drag.handle, point[0], point[1], size));
+  }
+
+  function endHandle(event: React.PointerEvent<SVGElement>, commit: boolean) {
+    const drag = handleRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    handleRef.current = null;
+    const point = pointFrom(event);
+    const target = drag.object;
+    if (commit && point && target.type !== "freehand") onCommit(moveHandle(target, drag.handle, point[0], point[1], size));
+    onPreview(null);
+  }
+
+  /* ---------- adding text and drawing ---------- */
+
+  function endFor(state: DrawState, point: Point, shiftKey: boolean): Point {
+    if (!shiftKey || state.kind === "freehand") return point;
+    const snapped = constrainEnd(state.kind, state.start[0], state.start[1], point[0], point[1]);
+    return clampPoint(snapped[0], snapped[1], size);
+  }
+
+  function draftOf(state: DrawState, end: Point): ShapeDraft {
+    return {
+      kind: state.kind,
+      page: pageNumber,
+      x1: state.start[0],
+      y1: state.start[1],
+      x2: end[0],
+      y2: end[1],
+      points: state.points,
+    };
+  }
+
+  function handleBackgroundPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (disabled || event.target !== event.currentTarget || event.button !== 0) return;
+    const point = pointFrom(event);
+    if (!point) return;
+    if (tool === "text") {
+      onAdd(pageNumber, point[0], point[1]);
+      return;
+    }
+    const kind = DRAW_KIND[tool];
+    if (kind) {
+      const state: DrawState = { pointerId: event.pointerId, kind, start: point, points: [point] };
+      drawRef.current = state;
+      setDraft(draftOf(state, point));
+      event.currentTarget.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      return;
+    }
+    onSelect(null);
+  }
+
+  function handleBackgroundPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    const state = drawRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const point = pointFrom(event);
+    if (!point) return;
+    if (state.kind === "freehand") {
+      const last = state.points[state.points.length - 1];
+      if (Math.hypot(point[0] - last[0], point[1] - last[1]) >= MIN_POINT_GAP) state.points.push(point);
+      setDraft(draftOf(state, point));
+    } else {
+      setDraft(draftOf(state, endFor(state, point, event.shiftKey)));
+    }
+  }
+
+  function handleBackgroundPointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    const state = drawRef.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    drawRef.current = null;
+    setDraft(null);
+    const point = pointFrom(event) ?? state.start;
+    if (state.kind === "freehand") {
+      const last = state.points[state.points.length - 1];
+      if (Math.hypot(point[0] - last[0], point[1] - last[1]) >= MIN_POINT_GAP) state.points.push(point);
+    }
+    const final = draftOf(state, endFor(state, point, event.shiftKey));
+    if (isMeaningfulDraft(final)) onCreate(final);
+  }
+
+  function handleBackgroundPointerCancel(event: React.PointerEvent<HTMLDivElement>) {
+    if (drawRef.current?.pointerId !== event.pointerId) return;
+    drawRef.current = null;
+    setDraft(null);
+  }
+
+  const cursor = tool === "text" ? "cursor-text" : isDrawing ? "cursor-crosshair" : tool === "eraser" ? "cursor-pointer" : "cursor-default";
+
   return (
     <div
       ref={pageRef}
       data-page={pageNumber}
-      className="relative bg-white shadow-md"
-      style={{ width: size.width * scale, height: size.height * scale }}
+      className={cn("relative bg-white shadow-md", cursor)}
+      style={{ width: size.width * scale, height: size.height * scale, touchAction: isDrawing ? "none" : undefined }}
+      onPointerDown={handleBackgroundPointerDown}
+      onPointerMove={handleBackgroundPointerMove}
+      onPointerUp={handleBackgroundPointerUp}
+      onPointerCancel={handleBackgroundPointerCancel}
     >
-      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" style={{ pointerEvents: "none" }} />
       {failed && (
-        <p className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-neutral-500">
+        <p className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-neutral-500" style={{ pointerEvents: "none" }}>
           This page couldn&apos;t be drawn.
         </p>
       )}
 
-      <div
-        onPointerDown={handlePagePointerDown}
-        className={cn("absolute inset-0 overflow-hidden", tool === "text" && !disabled ? "cursor-text" : "cursor-default")}
+      <svg
+        className="absolute left-0 top-0 overflow-hidden"
+        width={size.width * scale}
+        height={size.height * scale}
+        viewBox={`0 0 ${size.width} ${size.height}`}
+        style={{ pointerEvents: "none" }}
       >
-        {objects.map((object) => {
-          const shown = preview?.id === object.id ? preview : object;
+        {shapes.map((shape) => (
+          <g
+            key={shape.id}
+            data-object-id={shape.id}
+            role="button"
+            tabIndex={shapeInteractive ? 0 : -1}
+            aria-label={`${shape.type === "freehand" ? "Drawing" : shape.type === "rect" ? "Rectangle" : shape.type === "ellipse" ? "Ellipse" : shape.type === "arrow" ? "Arrow" : "Line"} on page ${pageNumber}`}
+            aria-pressed={shape.id === selectedId}
+            style={{ outline: "none" }}
+            onPointerDown={(event) => startMove(event, shape)}
+            onPointerMove={continueMove}
+            onPointerUp={(event) => endMove(event, true)}
+            onPointerCancel={(event) => endMove(event, false)}
+            onPointerEnter={(event) => sweepOver(event, shape)}
+            onKeyDown={(event) => handleObjectKeyDown(event, shape)}
+            onFocus={() => onSelect(shape.id)}
+          >
+            <ShapeGraphic object={shape} />
+            {shapeInteractive && <ShapeHit object={shape} scale={scale} />}
+          </g>
+        ))}
+        {draftObject && (
+          <g aria-hidden pointerEvents="none">
+            <ShapeGraphic object={draftObject} />
+          </g>
+        )}
+      </svg>
+
+      <div className="absolute inset-0 overflow-hidden" style={{ pointerEvents: "none" }}>
+        {texts.map((object) => {
           const selected = object.id === selectedId;
+          const lines = object.text.split("\n");
+          const bars = object.underline
+            ? underlineBars(
+                lines.map((text) => ({ text, width: measureLine(text, object.size, object.bold, object.italic) })),
+                object.size,
+                object.align,
+              )
+            : [];
           return (
             <div
               key={object.id}
               data-object-id={object.id}
               role="button"
-              tabIndex={0}
+              tabIndex={textInteractive ? 0 : -1}
               aria-label={`Text box: ${object.text.slice(0, 40) || "empty"}`}
               aria-pressed={selected}
-              onPointerDown={(event) => handleObjectPointerDown(event, object)}
-              onPointerMove={handleObjectPointerMove}
-              onPointerUp={(event) => handleObjectPointerUp(event, true)}
-              onPointerCancel={(event) => handleObjectPointerUp(event, false)}
+              onPointerDown={(event) => startMove(event, object)}
+              onPointerMove={continueMove}
+              onPointerUp={(event) => endMove(event, true)}
+              onPointerCancel={(event) => endMove(event, false)}
+              onPointerEnter={(event) => sweepOver(event, object)}
               onKeyDown={(event) => handleObjectKeyDown(event, object)}
+              onFocus={() => onSelect(object.id)}
               onDoubleClick={onEditText}
               className={cn(
                 "absolute select-none",
-                disabled ? "cursor-default" : "cursor-move",
+                !textInteractive ? "cursor-default" : tool === "eraser" ? "cursor-pointer" : "cursor-move",
                 selected ? "outline outline-2 outline-offset-2 outline-blue-500" : "hover:outline hover:outline-1 hover:outline-offset-2 hover:outline-blue-400/60",
               )}
               style={{
-                left: shown.x * scale,
-                top: (shown.y + shift * object.size) * scale,
+                left: object.x * scale,
+                top: (object.y + shift * object.size) * scale,
                 fontSize: object.size * scale,
                 lineHeight: LINE_HEIGHT,
                 color: object.color,
                 fontWeight: object.bold ? 700 : 400,
+                fontStyle: object.italic ? "italic" : "normal",
+                textAlign: object.align,
                 fontFamily: EDITOR_FONT,
+                fontKerning: "none",
+                fontVariantLigatures: "none",
                 whiteSpace: "pre",
                 touchAction: "none",
+                pointerEvents: textInteractive ? "auto" : "none",
               }}
             >
               {object.text === "" ? <span className="opacity-40">(empty)</span> : object.text}
+              {bars.map((bar, index) => (
+                <span
+                  key={index}
+                  aria-hidden
+                  className="absolute"
+                  style={{
+                    left: bar.left * scale,
+                    top: (bar.top - shift * object.size) * scale,
+                    width: bar.width * scale,
+                    height: bar.height * scale,
+                    backgroundColor: object.color,
+                    pointerEvents: "none",
+                  }}
+                />
+              ))}
             </div>
           );
         })}
       </div>
+
+      {selectedShape && tool === "select" && (
+        <svg
+          className="absolute left-0 top-0 overflow-visible"
+          width={size.width * scale}
+          height={size.height * scale}
+          viewBox={`0 0 ${size.width} ${size.height}`}
+          style={{ pointerEvents: "none" }}
+        >
+          <SelectionOverlay
+            object={selectedShape}
+            scale={scale}
+            interactive={!disabled}
+            handlers={{ down: startHandle, move: continueHandle, up: endHandle }}
+          />
+        </svg>
+      )}
     </div>
   );
 }

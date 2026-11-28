@@ -1,0 +1,179 @@
+import { describe, expect, it } from "vitest";
+import {
+  countObjects,
+  describeCounts,
+  exportable,
+  isMeaningfulDraft,
+  makeShape,
+  newTextObject,
+  pagesWithObjects,
+  pointCount,
+  removeObject,
+  toExport,
+  translateObject,
+  updateObject,
+  type DrawStyle,
+  type ShapeDraft,
+} from "./objects";
+import type { EditObject } from "./types";
+
+const page = { width: 100, height: 200 };
+const style: DrawStyle = { color: "#112233", width: 3, filled: false, fillColor: "#ffe08a" };
+const a = newTextObject("a", 1, 10, 20);
+const b = newTextObject("b", 2, 30, 40, { text: "Second", bold: true });
+
+function draft(overrides: Partial<ShapeDraft>): ShapeDraft {
+  return { kind: "line", page: 1, x1: 0, y1: 0, x2: 0, y2: 0, points: [], ...overrides };
+}
+
+describe("newTextObject", () => {
+  it("starts with sensible defaults that can be overridden", () => {
+    expect(a).toEqual({
+      id: "a",
+      type: "text",
+      page: 1,
+      x: 10,
+      y: 20,
+      text: "Text",
+      size: 18,
+      color: "#000000",
+      bold: false,
+      italic: false,
+      underline: false,
+      align: "left",
+    });
+    expect(b).toMatchObject({ page: 2, text: "Second", bold: true });
+  });
+});
+
+describe("updateObject", () => {
+  it("changes only the chosen object", () => {
+    const next = updateObject([a, b], "a", { size: 30, italic: true });
+    expect(next[0]).toMatchObject({ size: 30, italic: true });
+    expect(next[1]).toBe(b);
+    expect(a.size).toBe(18);
+  });
+});
+
+describe("removeObject", () => {
+  it("removes only the chosen object", () => {
+    expect(removeObject([a, b], "a")).toEqual([b]);
+  });
+});
+
+describe("translateObject", () => {
+  it("keeps text on its page", () => {
+    expect(translateObject(a, 500, 10, page)).toMatchObject({ x: 98, y: 30 });
+  });
+
+  it("keeps a shape's whole outline on the page", () => {
+    const shape = makeShape("s", draft({ x1: 10, y1: 10, x2: 30, y2: 20 }), style);
+    expect(translateObject(shape, -50, 500, page)).toMatchObject({ x1: 0, y1: 190, x2: 20, y2: 200 });
+  });
+});
+
+describe("makeShape", () => {
+  it("makes a line or arrow with the chosen look", () => {
+    const shape = makeShape("s", draft({ kind: "arrow", page: 2, x1: 1, y1: 2, x2: 30, y2: 40 }), style);
+    expect(shape).toEqual({ id: "s", page: 2, color: "#112233", width: 3, type: "arrow", x1: 1, y1: 2, x2: 30, y2: 40 });
+  });
+
+  it("makes a box from any two corners, filled only when the style says so", () => {
+    const corners = draft({ kind: "rect", x1: 50, y1: 60, x2: 10, y2: 20 });
+    expect(makeShape("s", corners, style)).toMatchObject({ type: "rect", x: 10, y: 20, w: 40, h: 40, fill: null });
+    expect(makeShape("s", corners, { ...style, filled: true })).toMatchObject({ fill: "#ffe08a" });
+  });
+
+  it("simplifies a stroke, and turns a single tap into a dot", () => {
+    const stroke = draft({ kind: "freehand", points: [[0, 0], [5, 0], [10, 0], [10, 10]] });
+    expect(makeShape("s", stroke, style)).toMatchObject({ type: "freehand", points: [[0, 0], [10, 0], [10, 10]] });
+    expect(makeShape("s", draft({ kind: "freehand", points: [[3, 4]] }), style)).toMatchObject({
+      points: [[3, 4], [3, 4]],
+    });
+  });
+});
+
+describe("isMeaningfulDraft", () => {
+  it("ignores stray clicks", () => {
+    expect(isMeaningfulDraft(draft({ x2: 1 }))).toBe(false);
+    expect(isMeaningfulDraft(draft({ x2: 3 }))).toBe(true);
+    expect(isMeaningfulDraft(draft({ kind: "rect", x2: 1, y2: 10 }))).toBe(false);
+    expect(isMeaningfulDraft(draft({ kind: "rect", x2: 3, y2: 3 }))).toBe(true);
+    expect(isMeaningfulDraft(draft({ kind: "freehand", points: [] }))).toBe(false);
+    expect(isMeaningfulDraft(draft({ kind: "freehand", points: [[1, 1]] }))).toBe(true);
+  });
+});
+
+describe("exportable", () => {
+  it("drops empty text boxes and degenerate shapes", () => {
+    const kept = makeShape("keep", draft({ x2: 50 }), style);
+    const objects: EditObject[] = [
+      { ...a, text: "  \n" },
+      makeShape("zero", draft({ x2: 0 }), style),
+      makeShape("thin", draft({ kind: "rect", x2: 0.1, y2: 10 }), style),
+      { id: "dot", type: "freehand", page: 1, points: [[1, 1]], color: "#000000", width: 2 },
+      kept,
+    ];
+    expect(exportable(objects)).toEqual([kept]);
+  });
+});
+
+describe("toExport", () => {
+  it("tidies the values sent to the server for text", () => {
+    const messy = { ...a, text: "a\r\nb", x: 10.456, size: 500, color: "red", italic: true, underline: true, align: "center" as const };
+    expect(toExport([messy])).toEqual([
+      {
+        type: "text",
+        page: 1,
+        x: 10.46,
+        y: 20,
+        text: "a\nb",
+        size: 200,
+        color: "#000000",
+        bold: false,
+        italic: true,
+        underline: true,
+        align: "center",
+      },
+    ]);
+  });
+
+  it("tidies lines, boxes and strokes", () => {
+    const arrow: EditObject = { id: "l", type: "arrow", page: 1, x1: 1.234, y1: 2, x2: 3, y2: 4.5678, color: "#ff0000", width: 100 };
+    const box: EditObject = { id: "b", type: "ellipse", page: 2, x: 1, y: 2, w: 30, h: 40, color: "#00ff00", width: 2, fill: "#0000ff" };
+    const stroke: EditObject = { id: "p", type: "freehand", page: 3, points: [[1.234, 2.346], [3, 4]], color: "#123456", width: 0 };
+    expect(toExport([arrow, box, stroke])).toEqual([
+      { type: "arrow", page: 1, x1: 1.23, y1: 2, x2: 3, y2: 4.57, color: "#ff0000", width: 40 },
+      { type: "ellipse", page: 2, x: 1, y: 2, w: 30, h: 40, color: "#00ff00", width: 2, fill: "#0000ff" },
+      { type: "freehand", page: 3, points: [[1.23, 2.35], [3, 4]], color: "#123456", width: 0.5 },
+    ]);
+  });
+});
+
+describe("counting", () => {
+  it("counts text boxes and drawings and describes them", () => {
+    const shape = makeShape("s", draft({ x2: 50 }), style);
+    const counts = countObjects(toExport([a, b, shape]));
+    expect(counts).toEqual({ text: 2, drawings: 1 });
+    expect(describeCounts(counts)).toBe("2 text boxes and 1 drawing");
+    expect(describeCounts({ text: 1, drawings: 0 })).toBe("1 text box");
+    expect(describeCounts({ text: 0, drawings: 3 })).toBe("3 drawings");
+  });
+});
+
+describe("pagesWithObjects", () => {
+  it("lists each page once, in order", () => {
+    expect(pagesWithObjects([b, a, { ...a, id: "c" }])).toEqual([1, 2]);
+  });
+});
+
+describe("pointCount", () => {
+  it("adds up the points of every stroke", () => {
+    const strokes: EditObject[] = [
+      { id: "p", type: "freehand", page: 1, points: [[0, 0], [1, 1], [2, 2]], color: "#000000", width: 2 },
+      { id: "q", type: "freehand", page: 1, points: [[0, 0], [1, 1]], color: "#000000", width: 2 },
+      a,
+    ];
+    expect(pointCount(strokes)).toBe(5);
+  });
+});

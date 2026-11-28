@@ -1,10 +1,13 @@
 import io
 import logging
+import math
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Union
 
 from pypdf import PdfReader, PdfWriter, Transformation
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 from app.core.errors import AppError
@@ -13,10 +16,19 @@ from app.engines.render import render_thumbnail_png
 
 logger = logging.getLogger("docora.edit_pdf")
 
-# These two numbers are shared with the editor in the browser, so the page you see matches the file you save.
+# These numbers are shared with the editor in the browser (src/lib/editor), so the page you see matches the file you save.
 LINE_HEIGHT = 1.2  # line spacing, as a multiple of the font size
 BASELINE_RATIO = 0.947  # distance from the top of a line to its baseline, as a multiple of the font size
+UNDERLINE_OFFSET = 0.12  # gap between the baseline and the top of an underline, as a multiple of the font size
+UNDERLINE_THICKNESS = 0.07  # underline thickness, as a multiple of the font size
+MIN_UNDERLINE = 0.5  # and never thinner than this many points
+ARROW_MIN_HEAD = 8.0  # arrow head length in points, at least this
+ARROW_HEAD_FACTOR = 4.0  # and at least this many times the line width
+ARROW_HALF_WIDTH = 0.4  # half the width of the arrow head, as a multiple of its length
 MAX_VALIDATED_PAGES = 25
+
+Color = tuple[float, float, float]
+Point = tuple[float, float]
 
 
 @dataclass(frozen=True)
@@ -28,8 +40,53 @@ class TextObject:
     y: float
     text: str
     size: float
-    color: tuple[float, float, float]
+    color: Color
     bold: bool = False
+    italic: bool = False
+    underline: bool = False
+    align: str = "left"  # "left", "center" or "right", relative to the widest line
+
+
+@dataclass(frozen=True)
+class LineObject:
+    """A line, or an arrow with its head at (x2, y2)."""
+
+    page: int
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    color: Color
+    width: float
+    arrow: bool = False
+
+
+@dataclass(frozen=True)
+class BoxObject:
+    """A rectangle or ellipse inside the box whose top-left corner is (x, y)."""
+
+    kind: str  # "rect" or "ellipse"
+    page: int
+    x: float
+    y: float
+    w: float
+    h: float
+    color: Color
+    width: float
+    fill: Color | None = None
+
+
+@dataclass(frozen=True)
+class PathObject:
+    """A freehand stroke through the given points."""
+
+    page: int
+    points: tuple[Point, ...]
+    color: Color
+    width: float
+
+
+EditObject = Union[TextObject, LineObject, BoxObject, PathObject]
 
 
 def normalize_text(text: str) -> str:
@@ -48,28 +105,138 @@ def check_text(text: str) -> None:
         )
 
 
-def hex_to_rgb(value: str) -> tuple[float, float, float]:
+def hex_to_rgb(value: str) -> Color:
     """#rrggbb as three numbers from 0 to 1."""
     return (int(value[1:3], 16) / 255, int(value[3:5], 16) / 255, int(value[5:7], 16) / 255)
 
 
+def arrow_geometry(x1: float, y1: float, x2: float, y2: float, width: float) -> tuple[Point, Point, Point, Point] | None:
+    """The corners of an arrow head, in the same top-left coordinates as the arrow.
+
+    Returns (base, tip, left, right), or None for an arrow with no length. The head is never longer than the arrow.
+    The shaft runs from the start to the base, and the head is the triangle tip-left-right.
+    """
+    length = math.hypot(x2 - x1, y2 - y1)
+    if length < 1e-6:
+        return None
+    ux, uy = (x2 - x1) / length, (y2 - y1) / length
+    head = min(max(ARROW_MIN_HEAD, width * ARROW_HEAD_FACTOR), length)
+    base = (x2 - ux * head, y2 - uy * head)
+    half = head * ARROW_HALF_WIDTH
+    left = (base[0] - uy * half, base[1] + ux * half)
+    right = (base[0] + uy * half, base[1] - ux * half)
+    return base, (x2, y2), left, right
+
+
+def _font_name(bold: bool, italic: bool) -> str:
+    if bold and italic:
+        return "Helvetica-BoldOblique"
+    if bold:
+        return "Helvetica-Bold"
+    if italic:
+        return "Helvetica-Oblique"
+    return "Helvetica"
+
+
 def _draw_text(pdf: canvas.Canvas, obj: TextObject, page_height: float) -> None:
-    pdf.setFont("Helvetica-Bold" if obj.bold else "Helvetica", obj.size)
+    font = _font_name(obj.bold, obj.italic)
+    pdf.setFont(font, obj.size)
     pdf.setFillColorRGB(*obj.color)
-    for index, line in enumerate(obj.text.split("\n")):
+    pdf.setStrokeColorRGB(*obj.color)
+
+    lines = obj.text.split("\n")
+    widths = [stringWidth(line, font, obj.size) for line in lines]
+    box_width = max(widths, default=0.0)
+    thickness = max(MIN_UNDERLINE, obj.size * UNDERLINE_THICKNESS)
+
+    for index, (line, width) in enumerate(zip(lines, widths)):
         if not line:
             continue  # a blank line draws nothing but still takes up its height
+        if obj.align == "center":
+            offset = (box_width - width) / 2
+        elif obj.align == "right":
+            offset = box_width - width
+        else:
+            offset = 0.0
         baseline_from_top = obj.y + BASELINE_RATIO * obj.size + index * LINE_HEIGHT * obj.size
-        pdf.drawString(obj.x, page_height - baseline_from_top, line)
+        left = obj.x + offset
+        pdf.drawString(left, page_height - baseline_from_top, line)
+        if obj.underline:
+            centre_from_top = baseline_from_top + obj.size * UNDERLINE_OFFSET + thickness / 2
+            pdf.setLineWidth(thickness)
+            pdf.setLineCap(0)
+            pdf.line(left, page_height - centre_from_top, left + width, page_height - centre_from_top)
 
 
-def apply_edits(input_path: Path, output_path: Path, objects: list[TextObject]) -> list[int]:
+def _stroke_style(pdf: canvas.Canvas, color: Color, width: float) -> None:
+    pdf.setStrokeColorRGB(*color)
+    pdf.setLineWidth(width)
+    pdf.setLineCap(1)  # round
+    pdf.setLineJoin(1)  # round
+
+
+def _draw_line(pdf: canvas.Canvas, obj: LineObject, page_height: float) -> None:
+    _stroke_style(pdf, obj.color, obj.width)
+    if not obj.arrow:
+        pdf.line(obj.x1, page_height - obj.y1, obj.x2, page_height - obj.y2)
+        return
+
+    geometry = arrow_geometry(obj.x1, obj.y1, obj.x2, obj.y2, obj.width)
+    if geometry is None:
+        return
+    base, tip, left, right = geometry
+    if math.hypot(base[0] - obj.x1, base[1] - obj.y1) > 1e-6:
+        pdf.line(obj.x1, page_height - obj.y1, base[0], page_height - base[1])
+    pdf.setFillColorRGB(*obj.color)
+    head = pdf.beginPath()
+    head.moveTo(tip[0], page_height - tip[1])
+    head.lineTo(left[0], page_height - left[1])
+    head.lineTo(right[0], page_height - right[1])
+    head.close()
+    pdf.drawPath(head, stroke=0, fill=1)
+
+
+def _draw_box(pdf: canvas.Canvas, obj: BoxObject, page_height: float) -> None:
+    _stroke_style(pdf, obj.color, obj.width)
+    if obj.fill is not None:
+        pdf.setFillColorRGB(*obj.fill)
+    filled = 1 if obj.fill is not None else 0
+    bottom = page_height - obj.y - obj.h
+    if obj.kind == "ellipse":
+        pdf.ellipse(obj.x, bottom, obj.x + obj.w, bottom + obj.h, stroke=1, fill=filled)
+    else:
+        pdf.rect(obj.x, bottom, obj.w, obj.h, stroke=1, fill=filled)
+
+
+def _draw_path(pdf: canvas.Canvas, obj: PathObject, page_height: float) -> None:
+    _stroke_style(pdf, obj.color, obj.width)
+    path = pdf.beginPath()
+    first_x, first_y = obj.points[0]
+    path.moveTo(first_x, page_height - first_y)
+    for x, y in obj.points[1:]:
+        path.lineTo(x, page_height - y)
+    pdf.drawPath(path, stroke=1, fill=0)
+
+
+def _draw_object(pdf: canvas.Canvas, obj: EditObject, page_height: float) -> None:
+    if isinstance(obj, TextObject):
+        _draw_text(pdf, obj, page_height)
+    elif isinstance(obj, LineObject):
+        _draw_line(pdf, obj, page_height)
+    elif isinstance(obj, BoxObject):
+        _draw_box(pdf, obj, page_height)
+    else:
+        _draw_path(pdf, obj, page_height)
+
+
+def apply_edits(input_path: Path, output_path: Path, objects: list[EditObject]) -> list[int]:
     """Draw the objects on their pages. Returns the numbers of the pages that were changed.
 
     Only edited pages are touched. Each is turned upright first, so the overlay is drawn in the orientation the
-    reader sees, as the watermark and page-number tools do.
+    reader sees, as the watermark and page-number tools do. On each page the drawings go down first, in the order
+    they were made, and the text boxes go on top of them.
     """
-    by_page: dict[int, list[TextObject]] = defaultdict(list)
+    by_page: dict[int, list[EditObject]] = defaultdict(list)
     for obj in objects:
         by_page[obj.page].append(obj)
     edited = sorted(by_page)
@@ -90,8 +257,10 @@ def apply_edits(input_path: Path, output_path: Path, objects: list[TextObject]) 
         for number in edited:
             _left, _bottom, width, height = boxes[number]
             pdf.setPageSize((width, height))
-            for obj in by_page[number]:
-                _draw_text(pdf, obj, height)
+            drawings = [obj for obj in by_page[number] if not isinstance(obj, TextObject)]
+            texts = [obj for obj in by_page[number] if isinstance(obj, TextObject)]
+            for obj in drawings + texts:
+                _draw_object(pdf, obj, height)
             pdf.showPage()
         pdf.save()
         buffer.seek(0)

@@ -1,6 +1,9 @@
-// These two numbers match the server (app/engines/edit_pdf.py), so what you see is what gets saved.
+// These numbers match the server (app/engines/edit_pdf.py), so what you see is what gets saved.
 export const LINE_HEIGHT = 1.2;
 export const BASELINE_RATIO = 0.947;
+export const UNDERLINE_OFFSET = 0.12;
+export const UNDERLINE_THICKNESS = 0.07;
+export const MIN_UNDERLINE = 0.5;
 
 export const MIN_SIZE = 4;
 export const MAX_SIZE = 200;
@@ -42,4 +45,9 @@ export function clampSize(value: number): number {
 
 export function isHexColor(value: string): boolean {
   return /^#[0-9a-fA-F]{6}$/.test(value);
+}
+
+/** Underline thickness in points for a font size. */
+export function underlineThickness(size: number): number {
+  return Math.max(MIN_UNDERLINE, size * UNDERLINE_THICKNESS);
 }

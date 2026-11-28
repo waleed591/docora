@@ -39,9 +39,9 @@ Status words: **Not started**, **Built, awaiting test** (code written, not yet v
 
 | Step | Scope | Status |
 | --- | --- | --- |
-| B1 | Viewer: zoom, fit width and fit page, page navigation, full screen, thumbnail sidebar, virtualised pages | Not started |
-| B2 | Editing state with undo and redo, the export request, output validation | Not started |
-| B3 | Text boxes (font, size, colour, bold, italic, underline, alignment), shapes, lines, arrows, freehand, eraser for your own marks | Not started |
+| B1 | Viewer: zoom, fit width and fit page, page navigation, full screen, thumbnail sidebar, virtualised pages | Working |
+| B2 | Editing state with undo and redo, the export request, output validation | Working |
+| B3 | Text boxes (size, colour, bold, italic, underline, alignment), line, arrow, rectangle, ellipse, freehand, eraser for your own marks, move and resize | Built, awaiting test |
 | B4 | Insert and place images, signatures (draw, type, upload) | Not started |
 | B5 | Real annotations: highlight, underline, strikethrough, sticky notes and comments | Not started |
 | B6 | Redaction, password protection and removal inside the editor, watermark and page numbers inside the editor | Not started |

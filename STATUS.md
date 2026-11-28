@@ -54,7 +54,7 @@ The frontend has Vitest unit tests for the page-order, split, range, history and
 - All AI tools: summariser, chat with PDF, invoice and contract extraction, comparison, translation, key dates.
 
 **Not on the site yet**
-- The Edit PDF workspace (viewer with zoom, text and image editing, annotations, signatures, redaction). See
+- Image insertion, signatures, real annotations (highlight, underline, strikethrough, notes), redaction and fonts other than Helvetica in the Edit PDF workspace. See docs/EDITOR_PLAN.md. (viewer with zoom, text and image editing, annotations, signatures, redaction). See
   docs/EDITOR_PLAN.md.
 - Flatten PDF and Repair PDF.
 - Batch OCR.
@@ -107,6 +107,9 @@ The frontend has Vitest unit tests for the page-order, split, range, history and
 - Split into several parts produces a ZIP of PDFs, which has no preview.
 - Live previews cost a server render per change, after a short pause, and are rate limited.
 - Result previews show the first eight pages or images.
+- Edit PDF: a zoomable viewer with a thumbnail sidebar and page navigation; text boxes (size, colour, bold, italic, underline,
+  alignment), lines, arrows, rectangles, ellipses, freehand strokes, an eraser for marks you added, move and resize, undo
+  and redo, and a checked export. Added text and drawings sit on top of the page; text already in the PDF is not editable.
 
 **Images**
 - Pillow re-encodes photos when building a PDF from images.

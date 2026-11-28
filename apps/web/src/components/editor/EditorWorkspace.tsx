@@ -4,23 +4,30 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowUpRight,
   ChevronDown,
   ChevronUp,
+  Circle,
+  Eraser,
   Loader2,
   Maximize,
   Maximize2,
   Minimize,
+  Minus,
   MousePointer2,
   MoveHorizontal,
   PanelLeft,
+  Pencil,
   Redo2,
   Save,
+  Square,
   Type,
   Undo2,
   ZoomIn,
   ZoomOut,
+  type LucideIcon,
 } from "lucide-react";
-import { PageView, type DragPreview, type Tool } from "@/components/editor/PageView";
+import { PageView } from "@/components/editor/PageView";
 import { PropertiesPanel } from "@/components/editor/PropertiesPanel";
 import { ThumbnailSidebar } from "@/components/editor/ThumbnailSidebar";
 import { ResultCard } from "@/components/tools/ResultCard";
@@ -44,23 +51,31 @@ import {
   zoomFromScale,
 } from "@/lib/editor/layout";
 import {
+  DEFAULT_DRAW_STYLE,
   MAX_OBJECTS,
+  MAX_TOTAL_POINTS,
   clampPosition,
-  moveObjectTo,
+  countObjects,
+  describeCounts,
+  makeShape,
   newTextObject,
   pagesWithObjects,
+  pointCount,
   removeObject,
   toExport,
+  translateObject,
   updateObject,
+  type DrawStyle,
   type ObjectPatch,
+  type ShapeDraft,
 } from "@/lib/editor/objects";
 import { isLatinText } from "@/lib/editor/text-rules";
-import type { EditObject } from "@/lib/editor/types";
+import type { EditObject, Tool } from "@/lib/editor/types";
 import { canRedo, canUndo, commit, createHistory, redo, replace, undo, type History } from "@/lib/history";
 
 interface EditorState {
   history: History<EditObject[]>;
-  /** Names the kind of edit in progress, so typing in one box is a single undo step. */
+  /** Names the kind of edit in progress, so typing in one box or dragging a slider is a single undo step. */
   lastKey: string | null;
 }
 
@@ -68,8 +83,19 @@ type ViewMode = { kind: "fit-width" } | { kind: "fit-page" } | { kind: "zoom"; z
 
 const INITIAL: EditorState = { history: createHistory<EditObject[]>([]), lastKey: null };
 
+const TOOLS: Array<{ tool: Tool; label: string; icon: LucideIcon }> = [
+  { tool: "select", label: "Select and move", icon: MousePointer2 },
+  { tool: "text", label: "Add text", icon: Type },
+  { tool: "line", label: "Line", icon: Minus },
+  { tool: "arrow", label: "Arrow", icon: ArrowUpRight },
+  { tool: "rect", label: "Rectangle", icon: Square },
+  { tool: "ellipse", label: "Ellipse", icon: Circle },
+  { tool: "pen", label: "Freehand pen", icon: Pencil },
+  { tool: "eraser", label: "Eraser (removes marks you added)", icon: Eraser },
+];
+
 let counter = 0;
-const newId = () => `text-${(counter += 1)}`;
+const newId = (prefix: string) => `${prefix}-${(counter += 1)}`;
 
 function focusTextField() {
   requestAnimationFrame(() => {
@@ -119,7 +145,8 @@ export function EditorWorkspace() {
   const [editor, setEditor] = useState<EditorState>(INITIAL);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("select");
-  const [preview, setPreview] = useState<DragPreview | null>(null);
+  const [drawStyle, setDrawStyle] = useState<DrawStyle>(DEFAULT_DRAW_STYLE);
+  const [preview, setPreview] = useState<EditObject | null>(null);
   const [view, setView] = useState<ViewMode>({ kind: "fit-width" });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
@@ -133,6 +160,7 @@ export function EditorWorkspace() {
   const anchorRef = useRef<{ page: number; fraction: number } | null>(null);
   const frameRef = useRef<number | null>(null);
   const savedScroll = useRef(0);
+  const eraseRun = useRef(0);
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
   const zoomByRef = useRef<(direction: 1 | -1) => void>(() => {});
 
@@ -143,9 +171,15 @@ export function EditorWorkspace() {
   const { sizes } = usePageSizes(doc);
 
   const objects = editor.history.present;
+  const shownObjects = useMemo(
+    () => (preview ? objects.map((object) => (object.id === preview.id ? preview : object)) : objects),
+    [objects, preview],
+  );
   const selected = objects.find((object) => object.id === selectedId) ?? null;
   const exportObjects = useMemo(() => toExport(objects), [objects]);
-  const unsupportedText = exportObjects.some((object) => !isLatinText(object.text));
+  const counts = countObjects(exportObjects);
+  const savedPages = pagesWithObjects(exportObjects);
+  const unsupportedText = objects.some((object) => object.type === "text" && !isLatinText(object.text));
   const busy = phase.kind === "processing";
   const showResult = phase.kind === "done";
   const hasUnsaved = objects.length > 0 && !showResult;
@@ -285,10 +319,10 @@ export function EditorWorkspace() {
   const handleAdd = useCallback(
     (page: number, x: number, y: number) => {
       if (objects.length >= MAX_OBJECTS) {
-        setNotice(`You can add up to ${MAX_OBJECTS} text boxes.`);
+        setNotice(`You can add up to ${MAX_OBJECTS} items.`);
         return;
       }
-      const id = newId();
+      const id = newId("text");
       const position = clampPosition(x, y, sizes[page - 1]);
       apply((list) => [...list, newTextObject(id, page, position.x, position.y)]);
       setSelectedId(id);
@@ -299,18 +333,36 @@ export function EditorWorkspace() {
     [apply, objects.length, sizes],
   );
 
-  const handleMove = useCallback(
-    (id: string, x: number, y: number) => {
-      const object = objects.find((entry) => entry.id === id);
-      if (object) apply((list) => moveObjectTo(list, id, x, y, sizes[object.page - 1]));
+  const handleCreate = useCallback(
+    (draft: ShapeDraft) => {
+      if (objects.length >= MAX_OBJECTS) {
+        setNotice(`You can add up to ${MAX_OBJECTS} items.`);
+        return;
+      }
+      const id = newId("shape");
+      const shape = makeShape(id, draft, drawStyle);
+      if (shape.type === "freehand" && pointCount(objects) + shape.points.length > MAX_TOTAL_POINTS) {
+        setNotice("The drawings are too detailed to add more. Remove some strokes first.");
+        return;
+      }
+      apply((list) => [...list, shape]);
+      setSelectedId(id);
+      setNotice(null);
     },
-    [apply, objects, sizes],
+    [apply, drawStyle, objects],
+  );
+
+  const handleCommit = useCallback(
+    (updated: EditObject) => apply((list) => list.map((object) => (object.id === updated.id ? updated : object))),
+    [apply],
   );
 
   const handleNudge = useCallback(
     (id: string, dx: number, dy: number) => {
       const object = objects.find((entry) => entry.id === id);
-      if (object) apply((list) => moveObjectTo(list, id, object.x + dx, object.y + dy, sizes[object.page - 1]), `move:${id}`);
+      if (!object) return;
+      const moved = translateObject(object, dx, dy, sizes[object.page - 1]);
+      apply((list) => list.map((entry) => (entry.id === id ? moved : entry)), `move:${id}`);
     },
     [apply, objects, sizes],
   );
@@ -319,6 +371,16 @@ export function EditorWorkspace() {
     (id: string) => {
       apply((list) => removeObject(list, id));
       setSelectedId(null);
+    },
+    [apply],
+  );
+
+  // Marks swept in one go share a key, so a whole sweep is one undo step.
+  const handleErase = useCallback(
+    (id: string, fresh: boolean) => {
+      if (fresh) eraseRun.current += 1;
+      apply((list) => removeObject(list, id), `erase:${eraseRun.current}`);
+      setSelectedId((current) => (current === id ? null : current));
     },
     [apply],
   );
@@ -410,7 +472,6 @@ export function EditorWorkspace() {
 
   const visiblePages =
     layout.tops.length === 0 ? [] : Array.from({ length: lastVisible - firstVisible + 1 }, (_, index) => firstVisible + index);
-  const textBoxCount = exportObjects.length;
 
   return (
     <div className="space-y-4">
@@ -434,7 +495,7 @@ export function EditorWorkspace() {
         <p className="text-center text-sm text-muted">This PDF can&apos;t be opened for editing ({docState.message}).</p>
       )}
 
-      {showResult && phase.kind === "done" && (
+      {phase.kind === "done" && (
         <div className="mx-auto max-w-3xl space-y-4">
           <button type="button" onClick={reset} className={buttonStyles({ variant: "secondary", size: "sm" })}>
             <ArrowLeft className="h-4 w-4" aria-hidden />
@@ -442,7 +503,7 @@ export function EditorWorkspace() {
           </button>
           <ResultCard
             title="Your edited PDF is ready"
-            message={`${textBoxCount} text box${textBoxCount === 1 ? "" : "es"} added on ${pagesWithObjects(exportObjects as EditObject[]).length} page${pagesWithObjects(exportObjects as EditObject[]).length === 1 ? "" : "s"}. It passed its integrity check.`}
+            message={`${describeCounts(counts)} added on ${savedPages.length} page${savedPages.length === 1 ? "" : "s"}. It passed its integrity check.`}
             downloadHref={`${API_URL}${phase.job.download_url}`}
             downloadLabel={`Download ${phase.job.result_name ?? "edited.pdf"}`}
             resetLabel="Edit another PDF"
@@ -472,14 +533,12 @@ export function EditorWorkspace() {
                 <Redo2 className="h-4 w-4" aria-hidden />
               </ToolbarButton>
               <Divider />
-              <ToolbarButton label="Select and move" pressed={tool === "select"} onClick={() => setTool("select")} disabled={busy}>
-                <MousePointer2 className="h-4 w-4" aria-hidden />
-                <span className="hidden xl:inline">Select</span>
-              </ToolbarButton>
-              <ToolbarButton label="Add text" pressed={tool === "text"} onClick={() => setTool("text")} disabled={busy}>
-                <Type className="h-4 w-4" aria-hidden />
-                <span className="hidden xl:inline">Add text</span>
-              </ToolbarButton>
+              {TOOLS.map(({ tool: entry, label, icon: Icon }) => (
+                <ToolbarButton key={entry} label={label} pressed={tool === entry} onClick={() => setTool(entry)} disabled={busy}>
+                  <Icon className="h-4 w-4" aria-hidden />
+                  {(entry === "select" || entry === "text") && <span className="hidden 2xl:inline">{entry === "select" ? "Select" : "Add text"}</span>}
+                </ToolbarButton>
+              ))}
               <Divider />
               <ToolbarButton label="Zoom out" onClick={() => zoomBy(-1)}>
                 <ZoomOut className="h-4 w-4" aria-hidden />
@@ -492,11 +551,9 @@ export function EditorWorkspace() {
               </ToolbarButton>
               <ToolbarButton label="Fit width" pressed={view.kind === "fit-width"} onClick={() => changeView({ kind: "fit-width" })}>
                 <MoveHorizontal className="h-4 w-4" aria-hidden />
-                <span className="hidden xl:inline">Fit width</span>
               </ToolbarButton>
               <ToolbarButton label="Fit page" pressed={view.kind === "fit-page"} onClick={() => changeView({ kind: "fit-page" })}>
                 <Maximize2 className="h-4 w-4" aria-hidden />
-                <span className="hidden xl:inline">Fit page</span>
               </ToolbarButton>
               <Divider />
               <ToolbarButton label="Previous page" onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1}>
@@ -545,7 +602,7 @@ export function EditorWorkspace() {
                     unsupportedText
                       ? "Some text has characters that can't be saved yet"
                       : exportObjects.length === 0
-                        ? "Add some text first"
+                        ? "Add some text or drawings first"
                         : "Save a new PDF with your changes"
                   }
                   className={buttonStyles({ size: "sm" })}
@@ -592,17 +649,19 @@ export function EditorWorkspace() {
                         pageNumber={page}
                         size={sizes[page - 1]}
                         scale={scale}
-                        objects={objects.filter((object) => object.page === page)}
+                        objects={shownObjects.filter((object) => object.page === page)}
                         selectedId={selectedId}
-                        preview={preview}
                         tool={tool}
+                        drawStyle={drawStyle}
                         disabled={busy}
                         onAdd={handleAdd}
+                        onCreate={handleCreate}
                         onSelect={setSelectedId}
-                        onMove={handleMove}
                         onPreview={setPreview}
+                        onCommit={handleCommit}
                         onNudge={handleNudge}
                         onDelete={handleDelete}
+                        onErase={handleErase}
                         onEditText={focusTextField}
                       />
                     </div>
@@ -613,8 +672,11 @@ export function EditorWorkspace() {
               <PropertiesPanel
                 tool={tool}
                 selected={selected}
-                textBoxCount={textBoxCount}
-                pageCount={pagesWithObjects(exportObjects as EditObject[]).length}
+                drawStyle={drawStyle}
+                onDrawStyle={(patch) => setDrawStyle((style) => ({ ...style, ...patch }))}
+                textBoxCount={counts.text}
+                drawingCount={counts.drawings}
+                pageCount={savedPages.length}
                 disabled={busy}
                 onChange={changeSelected}
                 onDelete={() => selectedId && handleDelete(selectedId)}

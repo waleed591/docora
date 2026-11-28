@@ -200,7 +200,29 @@ Other errors: `invalid_language` (400) for a language that isn't installed, `ocr
 
 `compress-image`: an image that cannot be made smaller is returned unchanged inside the result. If none of the images
 get smaller, the job fails with `already_optimised`. Metadata is removed. At `strong`, PNGs are reduced to 256 colours.
+### Edit PDF
 
+`POST /api/tools/edit-pdf` with `{ "file_id": "…", "objects": [ … ] }` (1 to 500 objects). It starts a job and returns
+`<name>-edited.pdf`. Original pages are kept as they are, and only the pages you edited are touched. Before the result is
+offered, the server reopens it, checks the page count and renders every edited page (up to 25). If a check fails the job
+fails with `export_invalid` and nothing is offered. A job that saves nothing is refused with `400 nothing_to_save`, and
+a page beyond the end with `400 invalid_page`.
+
+Coordinates are PDF points measured from the top-left of the page **as displayed** (after the page's own rotation),
+and colours are `#rrggbb`. Each object has `type` and `page`, plus:
+
+| `type` | Fields |
+| --- | --- |
+| `text` | `x`, `y` (the top-left of the first line), `text` (up to 5,000 characters), `size` (4 to 200), `color`, `bold`, `italic`, `underline`, `align` (`left`, `center` or `right`, relative to the widest line) |
+| `line`, `arrow` | `x1`, `y1`, `x2`, `y2`, `color`, `width` (0.5 to 40). An arrow's head is at the end point |
+| `rect`, `ellipse` | `x`, `y` (top-left of the box), `w`, `h` (at least 0.5), `color` (outline), `width` (0.5 to 40), `fill` (a colour, or null for none) |
+| `freehand` | `points` (a list of `[x, y]`, 2 to 2,000 each, 50,000 in total across the request), `color`, `width` |
+
+On each page the drawings are placed first, in the order given, and text boxes go on top of them. Text can only use
+characters from the built-in PDF fonts (Latin letters, numbers and common symbols, plus a new line), otherwise
+`400 unsupported_characters`. Too many points returns `400 too_many_points`.
+
+### Information routes
 `resize-image` modes:
 
 - `percent`: `percent` from 5 to 400.
