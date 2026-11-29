@@ -6,11 +6,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Union
 
+from PIL import Image
 from pypdf import PdfReader, PdfWriter, Transformation
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 from app.core.errors import AppError
+from app.engines.images import _check_total_pixels, _open
 from app.engines.pdf_edit import _engine_errors, ensure_latin_text
 from app.engines.render import render_thumbnail_png
 
@@ -26,9 +29,12 @@ ARROW_MIN_HEAD = 8.0  # arrow head length in points, at least this
 ARROW_HEAD_FACTOR = 4.0  # and at least this many times the line width
 ARROW_HALF_WIDTH = 0.4  # half the width of the arrow head, as a multiple of its length
 MAX_VALIDATED_PAGES = 25
+PX_PER_PT = 300 / 72  # images are kept at no more than about 300 DPI at the size they are placed
+JPEG_QUALITY = 88
 
 Color = tuple[float, float, float]
 Point = tuple[float, float]
+Crop = tuple[float, float, float, float]  # left, top, right, bottom, as fractions of the image
 
 
 @dataclass(frozen=True)
@@ -86,7 +92,22 @@ class PathObject:
     width: float
 
 
-EditObject = Union[TextObject, LineObject, BoxObject, PathObject]
+@dataclass(frozen=True)
+class ImageObject:
+    """An image in the box whose top-left corner is (x, y), turned clockwise about its centre by rotation degrees."""
+
+    page: int
+    x: float
+    y: float
+    w: float
+    h: float
+    rotation: float
+    path: Path
+    crop: Crop = (0.0, 0.0, 0.0, 0.0)
+    photo: bool = False  # a JPEG photo, which is embedded as a JPEG rather than as lossless pixels
+
+
+EditObject = Union[TextObject, LineObject, BoxObject, PathObject, ImageObject]
 
 
 def normalize_text(text: str) -> str:
@@ -126,6 +147,59 @@ def arrow_geometry(x1: float, y1: float, x2: float, y2: float, width: float) -> 
     left = (base[0] - uy * half, base[1] + ux * half)
     right = (base[0] + uy * half, base[1] - ux * half)
     return base, (x2, y2), left, right
+
+
+def crop_box(size: tuple[int, int], crop: Crop) -> tuple[int, int, int, int]:
+    """The pixel box (left, top, right, bottom) left after cropping an image of this size. Never empty."""
+    width, height = size
+    left, top, right, bottom = crop
+    box_left = min(round(left * width), width - 1)
+    box_top = min(round(top * height), height - 1)
+    box_right = min(max(box_left + 1, width - round(right * width)), width)
+    box_bottom = min(max(box_top + 1, height - round(bottom * height)), height)
+    return box_left, box_top, box_right, box_bottom
+
+
+def fit_resolution(src_width: int, src_height: int, box_width: float, box_height: float) -> tuple[int, int]:
+    """The pixel size to keep an image at: reduced to about 300 DPI for the size it is placed, never enlarged."""
+    scale = min(1.0, box_width * PX_PER_PT / src_width, box_height * PX_PER_PT / src_height)
+    return max(1, round(src_width * scale)), max(1, round(src_height * scale))
+
+
+def _prepare_images(objects: list[EditObject]) -> dict[ImageObject, ImageReader]:
+    """Decode, crop and size every placed image once, ready to draw."""
+    images = [obj for obj in objects if isinstance(obj, ImageObject)]
+    if not images:
+        return {}
+    _check_total_pixels(sorted({obj.path for obj in images}))
+
+    decoded: dict[Path, Image.Image] = {}
+    prepared: dict[ImageObject, ImageReader] = {}
+    try:
+        for obj in images:
+            if obj in prepared:
+                continue
+            base = decoded.get(obj.path)
+            if base is None:
+                base = _open(obj.path, keep_alpha=True)  # also applies a phone photo's rotation tag
+                decoded[obj.path] = base
+            piece = base.crop(crop_box(base.size, obj.crop))
+            size = fit_resolution(piece.width, piece.height, obj.w, obj.h)
+            if size != piece.size:
+                piece = piece.resize(size, Image.Resampling.LANCZOS)
+            if obj.photo and piece.mode == "RGB":
+                buffer = io.BytesIO()
+                piece.save(buffer, "JPEG", quality=JPEG_QUALITY, optimize=True)
+                buffer.seek(0)
+                prepared[obj] = ImageReader(buffer)
+            else:
+                prepared[obj] = ImageReader(piece)
+    except AppError:
+        raise
+    except Exception as exc:
+        logger.exception("Could not prepare an image")
+        raise AppError("image_damaged", "An image couldn't be read. It may be damaged.", 422) from exc
+    return prepared
 
 
 def _font_name(bold: bool, italic: bool) -> str:
@@ -218,13 +292,27 @@ def _draw_path(pdf: canvas.Canvas, obj: PathObject, page_height: float) -> None:
     pdf.drawPath(path, stroke=1, fill=0)
 
 
-def _draw_object(pdf: canvas.Canvas, obj: EditObject, page_height: float) -> None:
+def _draw_image(pdf: canvas.Canvas, obj: ImageObject, reader: ImageReader, page_height: float) -> None:
+    """Draw an image turned about its centre. A positive angle turns it clockwise, as it looks on screen."""
+    centre_x = obj.x + obj.w / 2
+    centre_y = page_height - (obj.y + obj.h / 2)
+    pdf.saveState()
+    pdf.translate(centre_x, centre_y)
+    if obj.rotation:
+        pdf.rotate(-obj.rotation)  # PDF angles turn anticlockwise
+    pdf.drawImage(reader, -obj.w / 2, -obj.h / 2, obj.w, obj.h, mask="auto")
+    pdf.restoreState()
+
+
+def _draw_object(pdf: canvas.Canvas, obj: EditObject, page_height: float, images: dict[ImageObject, ImageReader]) -> None:
     if isinstance(obj, TextObject):
         _draw_text(pdf, obj, page_height)
     elif isinstance(obj, LineObject):
         _draw_line(pdf, obj, page_height)
     elif isinstance(obj, BoxObject):
         _draw_box(pdf, obj, page_height)
+    elif isinstance(obj, ImageObject):
+        _draw_image(pdf, obj, images[obj], page_height)
     else:
         _draw_path(pdf, obj, page_height)
 
@@ -233,8 +321,8 @@ def apply_edits(input_path: Path, output_path: Path, objects: list[EditObject]) 
     """Draw the objects on their pages. Returns the numbers of the pages that were changed.
 
     Only edited pages are touched. Each is turned upright first, so the overlay is drawn in the orientation the
-    reader sees, as the watermark and page-number tools do. On each page the drawings go down first, in the order
-    they were made, and the text boxes go on top of them.
+    reader sees, as the watermark and page-number tools do. On each page the drawings and images go down first, in
+    the order they were made, and the text boxes go on top of them.
     """
     by_page: dict[int, list[EditObject]] = defaultdict(list)
     for obj in objects:
@@ -242,6 +330,7 @@ def apply_edits(input_path: Path, output_path: Path, objects: list[EditObject]) 
     edited = sorted(by_page)
 
     with _engine_errors("edit_failed", "Your changes couldn't be applied. The PDF may be damaged."):
+        images = _prepare_images(objects)
         writer = PdfWriter(clone_from=str(input_path))
 
         boxes: dict[int, tuple[float, float, float, float]] = {}
@@ -260,7 +349,7 @@ def apply_edits(input_path: Path, output_path: Path, objects: list[EditObject]) 
             drawings = [obj for obj in by_page[number] if not isinstance(obj, TextObject)]
             texts = [obj for obj in by_page[number] if isinstance(obj, TextObject)]
             for obj in drawings + texts:
-                _draw_object(pdf, obj, height)
+                _draw_object(pdf, obj, height, images)
             pdf.showPage()
         pdf.save()
         buffer.seek(0)

@@ -1,14 +1,23 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { SelectionOverlay, ShapeGraphic, ShapeHit } from "@/components/editor/ShapeGraphics";
+import {
+  ImageGraphic,
+  ImageHit,
+  ImageSelectionOverlay,
+  SelectionOverlay,
+  ShapeGraphic,
+  ShapeHit,
+} from "@/components/editor/ShapeGraphics";
+import type { Asset } from "@/lib/editor/assets";
 import { measureBaselineShift } from "@/lib/editor/baseline";
+import { angleFromPointer, resizeImage, type ImageHandle } from "@/lib/editor/images";
 import { isMeaningfulDraft, makeShape, translateObject, type DrawStyle, type ShapeDraft } from "@/lib/editor/objects";
 import { clampPoint, constrainEnd, moveHandle, type HandleId } from "@/lib/editor/shapes";
 import { underlineBars } from "@/lib/editor/text-layout";
 import { measureLine } from "@/lib/editor/text-metrics";
 import { EDITOR_FONT, LINE_HEIGHT } from "@/lib/editor/text-rules";
-import type { EditObject, PageSize, Point, ShapeObject, TextObject, Tool } from "@/lib/editor/types";
+import type { DrawnObject, EditObject, ImageObject, PageSize, Point, ShapeObject, TextObject, Tool } from "@/lib/editor/types";
 import type { PreviewDocument, RenderJob } from "@/lib/pdf/preview-document";
 import { cn } from "@/lib/cn";
 
@@ -39,11 +48,34 @@ interface HandleDrag {
   pointerId: number;
 }
 
+interface ImageDrag {
+  object: ImageObject;
+  handle: ImageHandle;
+  pointerId: number;
+}
+
 interface DrawState {
   pointerId: number;
   kind: ShapeDraft["kind"];
   start: Point;
   points: Point[];
+}
+
+function describeObject(object: DrawnObject, page: number, assets: Readonly<Record<string, Asset>>): string {
+  switch (object.type) {
+    case "image":
+      return `${assets[object.assetId]?.kind === "signature" ? "Signature" : "Image"} on page ${page}`;
+    case "freehand":
+      return `Drawing on page ${page}`;
+    case "rect":
+      return `Rectangle on page ${page}`;
+    case "ellipse":
+      return `Ellipse on page ${page}`;
+    case "arrow":
+      return `Arrow on page ${page}`;
+    case "line":
+      return `Line on page ${page}`;
+  }
 }
 
 interface Props {
@@ -54,11 +86,14 @@ interface Props {
   scale: number;
   /** The objects on this page, with any drag in progress already applied. */
   objects: readonly EditObject[];
+  /** The images held by the editor, by id. */
+  assets: Readonly<Record<string, Asset>>;
   selectedId: string | null;
   tool: Tool;
   drawStyle: DrawStyle;
   disabled: boolean;
   onAdd: (page: number, x: number, y: number) => void;
+  onPlace: (page: number, x: number, y: number) => void;
   onCreate: (draft: ShapeDraft) => void;
   onSelect: (id: string | null) => void;
   /** While dragging, the object as it would look. Null when the drag ends. */
@@ -78,11 +113,13 @@ export function PageView({
   size,
   scale,
   objects,
+  assets,
   selectedId,
   tool,
   drawStyle,
   disabled,
   onAdd,
+  onPlace,
   onCreate,
   onSelect,
   onPreview,
@@ -96,6 +133,7 @@ export function PageView({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const moveRef = useRef<MoveDrag | null>(null);
   const handleRef = useRef<HandleDrag | null>(null);
+  const imageHandleRef = useRef<ImageDrag | null>(null);
   const drawRef = useRef<DrawState | null>(null);
   const sweepRef = useRef(false);
   const firstDraw = useRef(true);
@@ -110,9 +148,11 @@ export function PageView({
   const textInteractive = !disabled && (tool === "select" || tool === "text" || tool === "eraser");
   const shapeInteractive = !disabled && (tool === "select" || tool === "eraser");
 
-  const shapes = objects.filter((object): object is ShapeObject => object.type !== "text");
+  const drawn = objects.filter((object): object is DrawnObject => object.type !== "text");
   const texts = objects.filter((object): object is TextObject => object.type === "text");
-  const selectedShape = shapes.find((shape) => shape.id === selectedId) ?? null;
+  const selectedObject = drawn.find((object) => object.id === selectedId) ?? null;
+  const selectedShape: ShapeObject | null = selectedObject && selectedObject.type !== "image" ? selectedObject : null;
+  const selectedImage: ImageObject | null = selectedObject && selectedObject.type === "image" ? selectedObject : null;
   const draftObject = useMemo(() => (draft ? makeShape("draft", draft, drawStyle, false) : null), [draft, drawStyle]);
 
   // The page is redrawn when its size on screen changes, after a short pause so zooming stays smooth.
@@ -240,7 +280,7 @@ export function PageView({
     }
   }
 
-  /* ---------- resizing with the grab points ---------- */
+  /* ---------- resizing shapes with their grab points ---------- */
 
   function startHandle(event: React.PointerEvent<SVGElement>, handle: HandleId) {
     if (disabled || event.button !== 0 || !selectedShape) return;
@@ -268,7 +308,41 @@ export function PageView({
     onPreview(null);
   }
 
-  /* ---------- adding text and drawing ---------- */
+  /* ---------- resizing and turning images ---------- */
+
+  function nextImage(drag: ImageDrag, point: Point, shiftKey: boolean): ImageObject {
+    if (drag.handle === "rotate") {
+      return { ...drag.object, rotation: angleFromPointer(drag.object, point[0], point[1], shiftKey) };
+    }
+    // Shift switches the proportions setting for the length of the drag.
+    return resizeImage(drag.object, drag.handle, point[0], point[1], drag.object.keepRatio !== shiftKey);
+  }
+
+  function startImageHandle(event: React.PointerEvent<SVGElement>, handle: ImageHandle) {
+    if (disabled || event.button !== 0 || !selectedImage) return;
+    event.stopPropagation();
+    event.preventDefault();
+    imageHandleRef.current = { object: selectedImage, handle, pointerId: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function continueImageHandle(event: React.PointerEvent<SVGElement>) {
+    const drag = imageHandleRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const point = pointFrom(event);
+    if (point) onPreview(nextImage(drag, point, event.shiftKey));
+  }
+
+  function endImageHandle(event: React.PointerEvent<SVGElement>, commit: boolean) {
+    const drag = imageHandleRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    imageHandleRef.current = null;
+    const point = pointFrom(event);
+    if (commit && point) onCommit(nextImage(drag, point, event.shiftKey));
+    onPreview(null);
+  }
+
+  /* ---------- adding text, placing images and drawing ---------- */
 
   function endFor(state: DrawState, point: Point, shiftKey: boolean): Point {
     if (!shiftKey || state.kind === "freehand") return point;
@@ -294,6 +368,10 @@ export function PageView({
     if (!point) return;
     if (tool === "text") {
       onAdd(pageNumber, point[0], point[1]);
+      return;
+    }
+    if (tool === "place") {
+      onPlace(pageNumber, point[0], point[1]);
       return;
     }
     const kind = DRAW_KIND[tool];
@@ -342,14 +420,21 @@ export function PageView({
     setDraft(null);
   }
 
-  const cursor = tool === "text" ? "cursor-text" : isDrawing ? "cursor-crosshair" : tool === "eraser" ? "cursor-pointer" : "cursor-default";
+  const cursor =
+    tool === "text"
+      ? "cursor-text"
+      : isDrawing || tool === "place"
+        ? "cursor-crosshair"
+        : tool === "eraser"
+          ? "cursor-pointer"
+          : "cursor-default";
 
   return (
     <div
       ref={pageRef}
       data-page={pageNumber}
       className={cn("relative bg-white shadow-md", cursor)}
-      style={{ width: size.width * scale, height: size.height * scale, touchAction: isDrawing ? "none" : undefined }}
+      style={{ width: size.width * scale, height: size.height * scale, touchAction: isDrawing || tool === "place" ? "none" : undefined }}
       onPointerDown={handleBackgroundPointerDown}
       onPointerMove={handleBackgroundPointerMove}
       onPointerUp={handleBackgroundPointerUp}
@@ -369,25 +454,34 @@ export function PageView({
         viewBox={`0 0 ${size.width} ${size.height}`}
         style={{ pointerEvents: "none" }}
       >
-        {shapes.map((shape) => (
+        {drawn.map((object) => (
           <g
-            key={shape.id}
-            data-object-id={shape.id}
+            key={object.id}
+            data-object-id={object.id}
             role="button"
             tabIndex={shapeInteractive ? 0 : -1}
-            aria-label={`${shape.type === "freehand" ? "Drawing" : shape.type === "rect" ? "Rectangle" : shape.type === "ellipse" ? "Ellipse" : shape.type === "arrow" ? "Arrow" : "Line"} on page ${pageNumber}`}
-            aria-pressed={shape.id === selectedId}
+            aria-label={describeObject(object, pageNumber, assets)}
+            aria-pressed={object.id === selectedId}
             style={{ outline: "none" }}
-            onPointerDown={(event) => startMove(event, shape)}
+            onPointerDown={(event) => startMove(event, object)}
             onPointerMove={continueMove}
             onPointerUp={(event) => endMove(event, true)}
             onPointerCancel={(event) => endMove(event, false)}
-            onPointerEnter={(event) => sweepOver(event, shape)}
-            onKeyDown={(event) => handleObjectKeyDown(event, shape)}
-            onFocus={() => onSelect(shape.id)}
+            onPointerEnter={(event) => sweepOver(event, object)}
+            onKeyDown={(event) => handleObjectKeyDown(event, object)}
+            onFocus={() => onSelect(object.id)}
           >
-            <ShapeGraphic object={shape} />
-            {shapeInteractive && <ShapeHit object={shape} scale={scale} />}
+            {object.type === "image" ? (
+              <>
+                <ImageGraphic object={object} url={assets[object.assetId]?.url} />
+                {shapeInteractive && <ImageHit object={object} />}
+              </>
+            ) : (
+              <>
+                <ShapeGraphic object={object} />
+                {shapeInteractive && <ShapeHit object={object} scale={scale} />}
+              </>
+            )}
           </g>
         ))}
         {draftObject && (
@@ -467,7 +561,7 @@ export function PageView({
         })}
       </div>
 
-      {selectedShape && tool === "select" && (
+      {(selectedShape || selectedImage) && tool === "select" && (
         <svg
           className="absolute left-0 top-0 overflow-visible"
           width={size.width * scale}
@@ -475,12 +569,22 @@ export function PageView({
           viewBox={`0 0 ${size.width} ${size.height}`}
           style={{ pointerEvents: "none" }}
         >
-          <SelectionOverlay
-            object={selectedShape}
-            scale={scale}
-            interactive={!disabled}
-            handlers={{ down: startHandle, move: continueHandle, up: endHandle }}
-          />
+          {selectedShape && (
+            <SelectionOverlay
+              object={selectedShape}
+              scale={scale}
+              interactive={!disabled}
+              handlers={{ down: startHandle, move: continueHandle, up: endHandle }}
+            />
+          )}
+          {selectedImage && (
+            <ImageSelectionOverlay
+              object={selectedImage}
+              scale={scale}
+              interactive={!disabled}
+              handlers={{ down: startImageHandle, move: continueImageHandle, up: endImageHandle }}
+            />
+          )}
         </svg>
       )}
     </div>

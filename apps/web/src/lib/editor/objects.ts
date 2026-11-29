@@ -1,3 +1,4 @@
+import { moveImage, normalizeAngle } from "@/lib/editor/images";
 import {
   MAX_PATH_POINTS,
   MIN_SHAPE_SIZE,
@@ -12,8 +13,10 @@ import {
 import { clampSize, DEFAULT_SIZE, isHexColor, normalizeText } from "@/lib/editor/text-rules";
 import type {
   BoxObject,
+  Crop,
   EditObject,
   FreehandObject,
+  ImageObject,
   LineObject,
   PageSize,
   Point,
@@ -24,6 +27,8 @@ import type {
 
 export const MAX_OBJECTS = 500;
 export const MAX_TOTAL_POINTS = 50_000;
+export const MAX_IMAGE_OBJECTS = 30;
+export const MAX_IMAGE_FILES = 20;
 export const DEFAULT_COLOR = "#000000";
 
 /** The look given to the next shape you draw. */
@@ -49,7 +54,12 @@ export interface ShapeDraft {
   points: Point[];
 }
 
-export type ObjectPatch = Partial<TextObject> | Partial<LineObject> | Partial<BoxObject> | Partial<FreehandObject>;
+export type ObjectPatch =
+  | Partial<TextObject>
+  | Partial<LineObject>
+  | Partial<BoxObject>
+  | Partial<FreehandObject>
+  | Partial<ImageObject>;
 
 export function newTextObject(
   id: string,
@@ -72,6 +82,32 @@ export function newTextObject(
     underline: false,
     align: "left" as TextAlign,
     ...overrides,
+  };
+}
+
+export function newImageObject(
+  id: string,
+  page: number,
+  asset: { id: string; width: number; height: number },
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): ImageObject {
+  return {
+    id,
+    type: "image",
+    page,
+    assetId: asset.id,
+    x,
+    y,
+    w,
+    h,
+    rotation: 0,
+    nw: asset.width,
+    nh: asset.height,
+    crop: [0, 0, 0, 0],
+    keepRatio: true,
   };
 }
 
@@ -98,6 +134,7 @@ export function translateObject(object: EditObject, dx: number, dy: number, page
     const position = clampPosition(object.x + dx, object.y + dy, page);
     return { ...object, x: position.x, y: position.y };
   }
+  if (object.type === "image") return moveImage(object, dx, dy, page);
   const allowed = clampDelta(boundsOf(object), dx, dy, page);
   return translateShape(object, allowed.dx, allowed.dy);
 }
@@ -153,6 +190,8 @@ function isExportable(object: EditObject): boolean {
       return object.w >= 0.5 && object.h >= 0.5;
     case "freehand":
       return object.points.length >= 2;
+    case "image":
+      return object.w >= 1 && object.h >= 1;
   }
 }
 
@@ -187,12 +226,24 @@ export type ExportObject =
       width: number;
       fill: string | null;
     }
-  | { type: "freehand"; page: number; points: Point[]; color: string; width: number };
+  | { type: "freehand"; page: number; points: Point[]; color: string; width: number }
+  | {
+      type: "image";
+      page: number;
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      rotation: number;
+      file_id: string;
+      crop: Crop;
+    };
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
+const round4 = (value: number) => Math.round(value * 10000) / 10000;
 const colorOf = (value: string) => (isHexColor(value) ? value : DEFAULT_COLOR);
 
-function toExportObject(object: EditObject): ExportObject {
+function toExportObject(object: EditObject, fileIdFor: (assetId: string) => string): ExportObject {
   switch (object.type) {
     case "text":
       return {
@@ -241,30 +292,64 @@ function toExportObject(object: EditObject): ExportObject {
         color: colorOf(object.color),
         width: clampStroke(object.width),
       };
+    case "image":
+      return {
+        type: "image",
+        page: object.page,
+        x: round2(object.x),
+        y: round2(object.y),
+        w: round2(object.w),
+        h: round2(object.h),
+        rotation: round2(normalizeAngle(object.rotation)),
+        file_id: fileIdFor(object.assetId),
+        crop: [round4(object.crop[0]), round4(object.crop[1]), round4(object.crop[2]), round4(object.crop[3])],
+      };
   }
 }
 
-export function toExport(objects: readonly EditObject[]): ExportObject[] {
-  return exportable(objects).map(toExportObject);
+/** The request objects. Images name an uploaded file; fileIdFor turns the editor's own asset id into that file's id. */
+export function toExport(
+  objects: readonly EditObject[],
+  fileIdFor: (assetId: string) => string = (assetId) => assetId,
+): ExportObject[] {
+  return exportable(objects).map((object) => toExportObject(object, fileIdFor));
 }
 
 export function pagesWithObjects(objects: readonly { page: number }[]): number[] {
   return [...new Set(objects.map((object) => object.page))].sort((a, b) => a - b);
 }
 
-export function countObjects(objects: readonly { type: string }[]): { text: number; drawings: number } {
-  const text = objects.filter((object) => object.type === "text").length;
-  return { text, drawings: objects.length - text };
+export function countObjects(objects: readonly { type: string }[]): { text: number; drawings: number; images: number } {
+  let text = 0;
+  let images = 0;
+  for (const object of objects) {
+    if (object.type === "text") text += 1;
+    else if (object.type === "image") images += 1;
+  }
+  return { text, images, drawings: objects.length - text - images };
 }
 
-export function describeCounts(counts: { text: number; drawings: number }): string {
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+export function describeCounts(counts: { text: number; drawings: number; images?: number }): string {
   const parts: string[] = [];
-  if (counts.text > 0) parts.push(`${counts.text} text box${counts.text === 1 ? "" : "es"}`);
-  if (counts.drawings > 0) parts.push(`${counts.drawings} drawing${counts.drawings === 1 ? "" : "s"}`);
-  return parts.join(" and ") || "nothing";
+  if (counts.text > 0) parts.push(plural(counts.text, "text box", "text boxes"));
+  if (counts.drawings > 0) parts.push(plural(counts.drawings, "drawing", "drawings"));
+  const images = counts.images ?? 0;
+  if (images > 0) parts.push(plural(images, "image", "images"));
+  if (parts.length === 0) return "nothing";
+  if (parts.length === 1) return parts[0];
+  return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
 
 /** How many points the freehand strokes hold in total. */
 export function pointCount(objects: readonly EditObject[]): number {
   return objects.reduce((sum, object) => sum + (object.type === "freehand" ? object.points.length : 0), 0);
+}
+
+/** The editor's ids of the images placed on pages. */
+export function referencedAssetIds(objects: readonly EditObject[]): Set<string> {
+  const ids = new Set<string>();
+  for (const object of objects) if (object.type === "image") ids.add(object.assetId);
+  return ids;
 }

@@ -28,7 +28,7 @@ Limits are counted per client address and kept in memory, so they reset when the
 | Bucket | Applies to | Limit |
 | --- | --- | --- |
 | uploads | `POST /api/uploads`, `POST /api/uploads/locked` | 60 per minute |
-| tools | all other `POST /api/tools/...` routes | 60 per minute |
+| tools | all other `POST /api/tools/...` routes, including `edit-pdf` | 60 per minute |
 | previews | `POST /api/tools/.../preview` | 120 per minute |
 | heavy | `ocr-pdf`, `image-to-text`, `office-to-pdf` | 20 per 10 minutes |
 | unlock | `unlock-pdf` (every attempt is a password guess) | 10 per 10 minutes |
@@ -200,6 +200,21 @@ Other errors: `invalid_language` (400) for a language that isn't installed, `ocr
 
 `compress-image`: an image that cannot be made smaller is returned unchanged inside the result. If none of the images
 get smaller, the job fails with `already_optimised`. Metadata is removed. At `strong`, PNGs are reduced to 256 colours.
+
+`resize-image` modes:
+
+- `percent`: `percent` from 5 to 400.
+- `width`: `width` from 1 to 20,000, with the height following the shape of the image.
+- `height`: `height` from 1 to 20,000, with the width following the shape of the image.
+- `exact`: both `width` and `height`. The image may be stretched.
+
+A missing size for the chosen mode returns `400 invalid_size`. The output is limited to 20,000 pixels per side, 50
+megapixels per image and 80 megapixels per job. A request over those limits starts a job that fails with
+`resize_too_large`.
+
+`crop-image`: coordinates are measured in pixels from the top-left of the image **as displayed**, with any camera
+rotation already applied. An area outside the image returns `400 invalid_crop`.
+
 ### Edit PDF
 
 `POST /api/tools/edit-pdf` with `{ "file_id": "…", "objects": [ … ] }` (1 to 500 objects). It starts a job and returns
@@ -217,25 +232,18 @@ and colours are `#rrggbb`. Each object has `type` and `page`, plus:
 | `line`, `arrow` | `x1`, `y1`, `x2`, `y2`, `color`, `width` (0.5 to 40). An arrow's head is at the end point |
 | `rect`, `ellipse` | `x`, `y` (top-left of the box), `w`, `h` (at least 0.5), `color` (outline), `width` (0.5 to 40), `fill` (a colour, or null for none) |
 | `freehand` | `points` (a list of `[x, y]`, 2 to 2,000 each, 50,000 in total across the request), `color`, `width` |
+| `image` | `x`, `y`, `w`, `h` (the image's box before it is turned; `w` and `h` at least 1), `rotation` (degrees clockwise about the centre, -360 to 360), `file_id` (an image already uploaded with `POST /api/uploads`), `crop` (`[left, top, right, bottom]`, each a fraction from 0 to 0.9, with at most 0.9 removed along either direction) |
 
-On each page the drawings are placed first, in the order given, and text boxes go on top of them. Text can only use
-characters from the built-in PDF fonts (Latin letters, numbers and common symbols, plus a new line), otherwise
+An image (including a signature, which is just an image) is placed by first uploading it (PNG, JPG or WebP) through the
+normal upload route and then naming its `file_id`. At most 50 images may be placed in one request, made from at most 20
+different image files (`400 too_many_images`). An upload that isn't an image is refused with `400 wrong_file_type`, and
+an unknown or expired one with `404 file_not_found`. Transparent PNGs and WebPs keep their transparency, JPEG photos
+stay JPEG, and a picture is kept at no more than about 300 DPI at the size it is placed. The job fails with
+`image_damaged` if an image can't be read, or `images_too_large` if the images are too large to process together.
+
+On each page the drawings and images are placed first, in the order given, and text boxes go on top of them. Text can
+only use characters from the built-in PDF fonts (Latin letters, numbers and common symbols, plus a new line), otherwise
 `400 unsupported_characters`. Too many points returns `400 too_many_points`.
-
-### Information routes
-`resize-image` modes:
-
-- `percent`: `percent` from 5 to 400.
-- `width`: `width` from 1 to 20,000, with the height following the shape of the image.
-- `height`: `height` from 1 to 20,000, with the width following the shape of the image.
-- `exact`: both `width` and `height`. The image may be stretched.
-
-A missing size for the chosen mode returns `400 invalid_size`. The output is limited to 20,000 pixels per side, 50
-megapixels per image and 80 megapixels per job. A request over those limits starts a job that fails with
-`resize_too_large`.
-
-`crop-image`: coordinates are measured in pixels from the top-left of the image **as displayed**, with any camera
-rotation already applied. An area outside the image returns `400 invalid_crop`.
 
 ### Information routes
 

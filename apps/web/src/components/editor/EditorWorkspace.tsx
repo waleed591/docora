@@ -9,6 +9,8 @@ import {
   ChevronUp,
   Circle,
   Eraser,
+  FileSignature,
+  ImagePlus,
   Loader2,
   Maximize,
   Maximize2,
@@ -29,6 +31,7 @@ import {
 } from "lucide-react";
 import { PageView } from "@/components/editor/PageView";
 import { PropertiesPanel } from "@/components/editor/PropertiesPanel";
+import { SignatureDialog } from "@/components/editor/SignatureDialog";
 import { ThumbnailSidebar } from "@/components/editor/ThumbnailSidebar";
 import { ResultCard } from "@/components/tools/ResultCard";
 import { SingleFileUpload } from "@/components/tools/SingleFileUpload";
@@ -36,9 +39,11 @@ import { buttonStyles } from "@/components/ui/button-styles";
 import { useJob } from "@/hooks/useJob";
 import { usePageSizes } from "@/hooks/usePageSizes";
 import { usePdfDocument } from "@/hooks/usePdfDocument";
-import { API_URL, type UploadedFile } from "@/lib/api";
+import { API_URL, ApiError, type JobInfo, type UploadedFile } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { startEdit } from "@/lib/editor/edit-api";
+import { checkImageFile, createAsset, type Asset } from "@/lib/editor/assets";
+import { startEdit, uploadAsset } from "@/lib/editor/edit-api";
+import { defaultImageSize } from "@/lib/editor/images";
 import {
   VIEW_PADDING,
   computeLayout,
@@ -52,15 +57,20 @@ import {
 } from "@/lib/editor/layout";
 import {
   DEFAULT_DRAW_STYLE,
+  MAX_IMAGE_FILES,
+  MAX_IMAGE_OBJECTS,
   MAX_OBJECTS,
   MAX_TOTAL_POINTS,
   clampPosition,
   countObjects,
   describeCounts,
+  exportable,
   makeShape,
+  newImageObject,
   newTextObject,
   pagesWithObjects,
   pointCount,
+  referencedAssetIds,
   removeObject,
   toExport,
   translateObject,
@@ -147,6 +157,9 @@ export function EditorWorkspace() {
   const [tool, setTool] = useState<Tool>("select");
   const [drawStyle, setDrawStyle] = useState<DrawStyle>(DEFAULT_DRAW_STYLE);
   const [preview, setPreview] = useState<EditObject | null>(null);
+  const [assets, setAssets] = useState<Record<string, Asset>>({});
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [signatureOpen, setSignatureOpen] = useState(false);
   const [view, setView] = useState<ViewMode>({ kind: "fit-width" });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
@@ -157,10 +170,13 @@ export function EditorWorkspace() {
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const anchorRef = useRef<{ page: number; fraction: number } | null>(null);
   const frameRef = useRef<number | null>(null);
   const savedScroll = useRef(0);
   const eraseRun = useRef(0);
+  const assetsRef = useRef<Record<string, Asset>>({});
+  const uploadedRef = useRef(new Map<string, string>()); // the editor's image id -> the id the server gave it
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
   const zoomByRef = useRef<(direction: 1 | -1) => void>(() => {});
 
@@ -176,6 +192,7 @@ export function EditorWorkspace() {
     [objects, preview],
   );
   const selected = objects.find((object) => object.id === selectedId) ?? null;
+  const pending = pendingId ? assets[pendingId] : undefined;
   const exportObjects = useMemo(() => toExport(objects), [objects]);
   const counts = countObjects(exportObjects);
   const savedPages = pagesWithObjects(exportObjects);
@@ -306,6 +323,70 @@ export function EditorWorkspace() {
     else void element.requestFullscreen().catch(() => {});
   }
 
+  /* ---------- images the editor holds ---------- */
+
+  useEffect(() => {
+    assetsRef.current = assets;
+  });
+
+  useEffect(
+    () => () => {
+      Object.values(assetsRef.current).forEach((asset) => URL.revokeObjectURL(asset.url));
+    },
+    [],
+  );
+
+  function clearAssets() {
+    Object.values(assetsRef.current).forEach((asset) => URL.revokeObjectURL(asset.url));
+    assetsRef.current = {};
+    uploadedRef.current.clear();
+    setAssets({});
+    setPendingId(null);
+  }
+
+  function addAsset(asset: Asset) {
+    setAssets((previous) => ({ ...previous, [asset.id]: asset }));
+    setPendingId(asset.id);
+    setTool("place");
+    setSelectedId(null);
+    setNotice(null);
+  }
+
+  async function handleImagePicked(event: React.ChangeEvent<HTMLInputElement>) {
+    const picked = event.target.files?.[0];
+    event.target.value = "";
+    if (!picked) return;
+    const problem = checkImageFile(picked);
+    if (problem) {
+      setNotice(problem);
+      return;
+    }
+    try {
+      addAsset(await createAsset(picked, picked.name, "image"));
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "This image couldn't be used.");
+    }
+  }
+
+  async function handleSignatureMade(blob: Blob, name: string) {
+    try {
+      const asset = await createAsset(blob, name, "signature");
+      setSignatureOpen(false);
+      addAsset(asset);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "The signature couldn't be used.");
+      setSignatureOpen(false);
+    }
+  }
+
+  function handleSignatureReused(asset: Asset) {
+    setSignatureOpen(false);
+    setPendingId(asset.id);
+    setTool("place");
+    setSelectedId(null);
+    setNotice(null);
+  }
+
   /* ---------- editing ---------- */
 
   const apply = useCallback((change: (list: EditObject[]) => EditObject[], key: string | null = null) => {
@@ -331,6 +412,38 @@ export function EditorWorkspace() {
       focusTextField();
     },
     [apply, objects.length, sizes],
+  );
+
+  const handlePlace = useCallback(
+    (page: number, x: number, y: number) => {
+      const asset = pendingId ? assets[pendingId] : undefined;
+      if (!asset) {
+        setTool("select");
+        return;
+      }
+      if (objects.length >= MAX_OBJECTS) {
+        setNotice(`You can add up to ${MAX_OBJECTS} items.`);
+        return;
+      }
+      if (objects.filter((object) => object.type === "image").length >= MAX_IMAGE_OBJECTS) {
+        setNotice(`You can place up to ${MAX_IMAGE_OBJECTS} images and signatures.`);
+        return;
+      }
+      const used = referencedAssetIds(objects);
+      if (!used.has(asset.id) && used.size >= MAX_IMAGE_FILES) {
+        setNotice(`You can use at most ${MAX_IMAGE_FILES} different image files. Remove one you no longer need first.`);
+        return;
+      }
+      const pageSize = sizes[page - 1];
+      const { w, h } = defaultImageSize(asset.width, asset.height, pageSize, asset.kind);
+      const id = newId("image");
+      apply((list) => [...list, newImageObject(id, page, asset, x - w / 2, y - h / 2, w, h)]);
+      setSelectedId(id);
+      setTool("select");
+      setPendingId(null);
+      setNotice(null);
+    },
+    [apply, assets, objects, pendingId, sizes],
   );
 
   const handleCreate = useCallback(
@@ -389,12 +502,16 @@ export function EditorWorkspace() {
     if (selectedId) apply((list) => updateObject(list, selectedId, patch), key);
   }
 
+  function replaceSelected(updated: EditObject, key: string | null) {
+    apply((list) => list.map((object) => (object.id === updated.id ? updated : object)), key);
+  }
+
   const doUndo = useCallback(() => setEditor((state) => ({ history: undo(state.history), lastKey: null })), []);
   const doRedo = useCallback(() => setEditor((state) => ({ history: redo(state.history), lastKey: null })), []);
 
   useEffect(() => {
     keyHandlerRef.current = (event) => {
-      if (!hasDoc || showResult) return;
+      if (!hasDoc || showResult || signatureOpen) return;
       const target = event.target as HTMLElement | null;
       const typing = target !== null && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
       const inObject = target?.closest?.("[data-object-id]") != null;
@@ -414,6 +531,7 @@ export function EditorWorkspace() {
       if (event.key === "Escape") {
         setSelectedId(null);
         setTool("select");
+        setPendingId(null);
       } else if ((event.key === "Delete" || event.key === "Backspace") && selectedId && !busy) {
         event.preventDefault();
         handleDelete(selectedId);
@@ -448,6 +566,8 @@ export function EditorWorkspace() {
     setScrollTop(0);
     savedScroll.current = 0;
     setNotice(null);
+    setSignatureOpen(false);
+    clearAssets();
   }
 
   function handleFile(next: UploadedFile | null) {
@@ -457,9 +577,38 @@ export function EditorWorkspace() {
 
   const canSave = file !== null && exportObjects.length > 0 && !unsupportedText && !busy;
 
+  /** Sends the images that are on pages to the server (once each), then starts the edit. */
+  async function startSave(target: UploadedFile): Promise<JobInfo> {
+    const snapshot = objects;
+    const known = assets;
+
+    async function attempt(): Promise<JobInfo> {
+      for (const assetId of referencedAssetIds(exportable(snapshot))) {
+        if (uploadedRef.current.has(assetId)) continue;
+        const asset = known[assetId];
+        if (!asset) throw new Error("An image is missing. Remove it and add it again.");
+        const uploaded = await uploadAsset(asset);
+        uploadedRef.current.set(assetId, uploaded.id);
+      }
+      return startEdit(target.id, toExport(snapshot, (assetId) => uploadedRef.current.get(assetId) ?? assetId));
+    }
+
+    try {
+      return await attempt();
+    } catch (error) {
+      // Temporary files expire. If an image sent earlier has gone, send it again once.
+      if (error instanceof ApiError && error.code === "file_not_found" && uploadedRef.current.size > 0) {
+        uploadedRef.current.clear();
+        return attempt();
+      }
+      throw error;
+    }
+  }
+
   function save() {
     if (!file) return;
-    void run(() => startEdit(file.id, exportObjects), { queued: "Waiting in the queue…", running: "Saving your PDF…" });
+    const target = file;
+    void run(() => startSave(target), { queued: "Waiting in the queue…", running: "Saving your PDF…" });
   }
 
   function startOver() {
@@ -517,7 +666,7 @@ export function EditorWorkspace() {
           <div
             ref={workspaceRef}
             className={cn(
-              "flex flex-col overflow-hidden border border-border bg-background",
+              "relative flex flex-col overflow-hidden border border-border bg-background",
               fullscreen ? "h-screen" : "h-[78vh] min-h-[34rem] rounded-2xl shadow-card",
             )}
           >
@@ -539,6 +688,22 @@ export function EditorWorkspace() {
                   {(entry === "select" || entry === "text") && <span className="hidden 2xl:inline">{entry === "select" ? "Select" : "Add text"}</span>}
                 </ToolbarButton>
               ))}
+              <Divider />
+              <ToolbarButton label="Insert image" onClick={() => imageInputRef.current?.click()} disabled={busy}>
+                <ImagePlus className="h-4 w-4" aria-hidden />
+                <span className="hidden 2xl:inline">Image</span>
+              </ToolbarButton>
+              <ToolbarButton label="Add signature" onClick={() => setSignatureOpen(true)} disabled={busy}>
+                <FileSignature className="h-4 w-4" aria-hidden />
+                <span className="hidden 2xl:inline">Signature</span>
+              </ToolbarButton>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                hidden
+                onChange={(event) => void handleImagePicked(event)}
+              />
               <Divider />
               <ToolbarButton label="Zoom out" onClick={() => zoomBy(-1)}>
                 <ZoomOut className="h-4 w-4" aria-hidden />
@@ -602,7 +767,7 @@ export function EditorWorkspace() {
                     unsupportedText
                       ? "Some text has characters that can't be saved yet"
                       : exportObjects.length === 0
-                        ? "Add some text or drawings first"
+                        ? "Add some text, drawings or images first"
                         : "Save a new PDF with your changes"
                   }
                   className={buttonStyles({ size: "sm" })}
@@ -614,6 +779,11 @@ export function EditorWorkspace() {
             </div>
 
             <div aria-live="polite">
+              {tool === "place" && pending && (
+                <p role="status" className="border-b border-border bg-accent-soft px-4 py-2 text-sm">
+                  Click on a page where you want {pending.kind === "signature" ? "your signature" : `“${pending.name}”`}. Press Escape to cancel.
+                </p>
+              )}
               {busy && (
                 <p role="status" className="border-b border-border bg-surface-2 px-4 py-2 text-sm">
                   {phase.label}
@@ -650,11 +820,13 @@ export function EditorWorkspace() {
                         size={sizes[page - 1]}
                         scale={scale}
                         objects={shownObjects.filter((object) => object.page === page)}
+                        assets={assets}
                         selectedId={selectedId}
                         tool={tool}
                         drawStyle={drawStyle}
                         disabled={busy}
                         onAdd={handleAdd}
+                        onPlace={handlePlace}
                         onCreate={handleCreate}
                         onSelect={setSelectedId}
                         onPreview={setPreview}
@@ -676,12 +848,23 @@ export function EditorWorkspace() {
                 onDrawStyle={(patch) => setDrawStyle((style) => ({ ...style, ...patch }))}
                 textBoxCount={counts.text}
                 drawingCount={counts.drawings}
+                imageCount={counts.images}
                 pageCount={savedPages.length}
                 disabled={busy}
                 onChange={changeSelected}
+                onReplace={replaceSelected}
                 onDelete={() => selectedId && handleDelete(selectedId)}
               />
             </div>
+
+            {signatureOpen && (
+              <SignatureDialog
+                recent={Object.values(assets).filter((asset) => asset.kind === "signature")}
+                onUse={(blob, name) => void handleSignatureMade(blob, name)}
+                onUseRecent={handleSignatureReused}
+                onClose={() => setSignatureOpen(false)}
+              />
+            )}
           </div>
         </div>
       )}

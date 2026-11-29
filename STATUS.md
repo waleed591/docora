@@ -1,7 +1,8 @@
 # Project status
 
-Last updated after the OCR and Office details batch. Backend test suite: 238 passing.
-The frontend has Vitest unit tests for the page-order, split, range, history and text logic (`npm test`).
+Last updated after the Edit PDF images and signatures batch. Backend test suite: 300 passing.
+The frontend has Vitest unit tests for the page-order, split, range, history, text, shape, image and signature logic
+(`npm test`). Lint, type-check and the production build are clean.
 
 ## Working (built, automated tests, and checked in the browser with real files)
 
@@ -18,9 +19,9 @@ The frontend has Vitest unit tests for the page-order, split, range, history and
   request size caps applied before a body is stored, a cap on queued and running jobs, a cap on temporary storage,
   and security headers on the API and the website. The tool screens wait out a rate limit instead of failing.
 
-**Live tools (29)**
-- PDF (13): Merge, Split, Compress, Rotate, Delete pages, Extract pages, Reorder pages, Organize pages, Add page
-  numbers, Add watermark, Protect with password, Unlock (with a password you supply), Edit metadata.
+**Live tools (30)**
+- PDF (14): Merge, Split, Compress, Rotate, Delete pages, Extract pages, Reorder pages, Organize pages, Edit PDF, Add
+  page numbers, Add watermark, Protect with password, Unlock (with a password you supply), Edit metadata.
 - Conversion (7): PDF to JPG, PDF to PNG, JPG to PDF, PNG to PDF, JPG to PNG, PNG to JPG, WebP converter.
 - Office to PDF (3): Word (.docx), Excel (.xlsx), PowerPoint (.pptx).
 - OCR (3): OCR PDF, Searchable PDF (the same engine on two pages), Image to text. English only for now.
@@ -43,6 +44,18 @@ The frontend has Vitest unit tests for the page-order, split, range, history and
   Copy all text. Image to text shows your image beside the recognised text.
 - Office source details read from inside the file (title, author, dates, sheets and hidden sheets, slide count, embedded
   images), then the pages of the actual converted PDF.
+- Edit PDF: a zoomable viewer with a thumbnail sidebar, page navigation and full screen; text boxes (size, colour, bold,
+  italic, underline, alignment), lines, arrows, rectangles, ellipses, freehand strokes, an eraser for marks you added,
+  move and resize, undo and redo, and a checked export. Added text and drawings sit on top of the page; text already in
+  the PDF is not editable.
+
+## Built, awaiting confirmation in the browser
+
+- **Edit PDF images and signatures:** insert PNG, JPG or WebP images, and add signatures (drawn, typed or uploaded, with
+  optional background removal and reuse within the session). Move, resize, rotate and crop (typed percentages). The
+  server side is covered by automated tests (position, rotation direction, transparency, crop, JPEG embedding, limits).
+  The on-screen behaviour has not yet been confirmed on real files.
+- The typed page-number fallback, shown when page previews can't load.
 
 ## Not built yet
 
@@ -54,8 +67,9 @@ The frontend has Vitest unit tests for the page-order, split, range, history and
 - All AI tools: summariser, chat with PDF, invoice and contract extraction, comparison, translation, key dates.
 
 **Not on the site yet**
-- Image insertion, signatures, real annotations (highlight, underline, strikethrough, notes), redaction and fonts other than Helvetica in the Edit PDF workspace. See docs/EDITOR_PLAN.md. (viewer with zoom, text and image editing, annotations, signatures, redaction). See
-  docs/EDITOR_PLAN.md.
+- Edit PDF: real annotations (highlight, underline, strikethrough, sticky notes, comments), redaction, a drag-to-crop box
+  for images, fonts other than Helvetica, replacing images that are already in the PDF, and page organisation,
+  watermark, page numbers and passwords inside the editor (they exist as separate tools). See docs/EDITOR_PLAN.md.
 - Flatten PDF and Repair PDF.
 - Batch OCR.
 - Legacy Office formats (.doc, .xls, .ppt).
@@ -98,6 +112,25 @@ The frontend has Vitest unit tests for the page-order, split, range, history and
 - Unlock only removes a password the user provides. It does not guess or crack passwords.
 - A protected PDF is encrypted, so its result cannot be previewed.
 
+**Edit PDF**
+- Added text uses Helvetica only (with bold and italic), and only Latin letters, numbers and common symbols can be saved.
+  Saving is switched off, with a message, while other characters are in a text box.
+- Text and images that are already in the PDF can't be edited. What you add is a layer on top of the page, with text
+  above drawings and images.
+- A text box has no resize handle: its size follows its font size.
+- Cropping an image is done with typed percentages in the panel, not with a box on the page.
+- Strokes are simplified (wobbles under 0.6 points are smoothed out) and capped at 2,000 points each and 50,000 in total.
+  There is no transparency, dashed lines or shadows, and the eraser removes whole marks, not parts of a stroke.
+- Up to 500 items, 30 of them images, made from at most 20 different image files, in one save.
+- Images are kept at about 300 DPI at the size they are placed, so a huge photo placed small is reduced before it is saved.
+- Signatures are pictures, not certified digital signatures. Typed signature styles depend on the fonts on your computer.
+- The images you place stay in your browser until you save, and are then sent through the normal checked upload. They
+  are deleted with your other temporary files. If a long session lets them expire, the editor sends them again once.
+- Closing the tab with unsaved edits asks you to confirm. The undo history is in memory.
+- Dragging, drawing and rotating use pointer events, which should also work with touch, but this has not been tried.
+- The text position is accurate to the first line's baseline using the browser's font metrics. On a browser that
+  can't measure them, text could sit up to about two points off.
+
 **Previews and Organize**
 - Drag and drop uses the browser's built-in drag, which works with a mouse but not on touch screens. The arrow and
   button controls cover keyboard and touch.
@@ -107,9 +140,6 @@ The frontend has Vitest unit tests for the page-order, split, range, history and
 - Split into several parts produces a ZIP of PDFs, which has no preview.
 - Live previews cost a server render per change, after a short pause, and are rate limited.
 - Result previews show the first eight pages or images.
-- Edit PDF: a zoomable viewer with a thumbnail sidebar and page navigation; text boxes (size, colour, bold, italic, underline,
-  alignment), lines, arrows, rectangles, ellipses, freehand strokes, an eraser for marks you added, move and resize, undo
-  and redo, and a checked export. Added text and drawings sit on top of the page; text already in the PDF is not editable.
 
 **Images**
 - Pillow re-encodes photos when building a PDF from images.

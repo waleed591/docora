@@ -1,5 +1,12 @@
+import {
+  ROTATE_HANDLE_PX,
+  cornerPoints,
+  rotateHandlePoint,
+  type ImageCorner,
+  type ImageHandle,
+} from "@/lib/editor/images";
 import { arrowGeometry, boundsOf, handlesOf, type HandleId } from "@/lib/editor/shapes";
-import type { ShapeObject } from "@/lib/editor/types";
+import type { ImageObject, ShapeObject } from "@/lib/editor/types";
 
 export const SELECT_COLOR = "#3b82f6";
 const HIT_PIXELS = 14; // how thick the clickable area around a thin line is, in screen pixels
@@ -127,8 +134,54 @@ export function ShapeHit({ object, scale }: { object: ShapeObject; scale: number
   }
 }
 
+/** An image, cropped and turned about its centre. The crop is a window onto the picture, so nothing is cut away. */
+export function ImageGraphic({ object, url }: { object: ImageObject; url: string | undefined }) {
+  if (!url) return null;
+  const [left, top, right, bottom] = object.crop;
+  const cx = object.x + object.w / 2;
+  const cy = object.y + object.h / 2;
+  return (
+    <g transform={`rotate(${object.rotation} ${cx} ${cy})`}>
+      <svg
+        x={object.x}
+        y={object.y}
+        width={object.w}
+        height={object.h}
+        viewBox={`${left * object.nw} ${top * object.nh} ${object.nw * (1 - left - right)} ${object.nh * (1 - top - bottom)}`}
+        preserveAspectRatio="none"
+        overflow="hidden"
+      >
+        <image href={url} x={0} y={0} width={object.nw} height={object.nh} preserveAspectRatio="none" />
+      </svg>
+    </g>
+  );
+}
+
+/** The clickable area of an image: its whole turned box. */
+export function ImageHit({ object }: { object: ImageObject }) {
+  const cx = object.x + object.w / 2;
+  const cy = object.y + object.h / 2;
+  return (
+    <rect
+      x={object.x}
+      y={object.y}
+      width={object.w}
+      height={object.h}
+      fill="transparent"
+      pointerEvents="all"
+      transform={`rotate(${object.rotation} ${cx} ${cy})`}
+    />
+  );
+}
+
 export interface HandleHandlers {
   down: (event: React.PointerEvent<SVGElement>, handle: HandleId) => void;
+  move: (event: React.PointerEvent<SVGElement>) => void;
+  up: (event: React.PointerEvent<SVGElement>, commit: boolean) => void;
+}
+
+export interface ImageHandleHandlers {
+  down: (event: React.PointerEvent<SVGElement>, handle: ImageHandle) => void;
   move: (event: React.PointerEvent<SVGElement>) => void;
   up: (event: React.PointerEvent<SVGElement>, commit: boolean) => void;
 }
@@ -187,6 +240,69 @@ export function SelectionOverlay({
             onPointerCancel={(event) => handlers.up(event, false)}
           />
         ))}
+    </g>
+  );
+}
+
+const CORNERS: ImageCorner[] = ["nw", "ne", "sw", "se"];
+
+/** The outline, four corner handles and a rotate handle around the selected image, drawn turned with it. */
+export function ImageSelectionOverlay({
+  object,
+  scale,
+  interactive,
+  handlers,
+}: {
+  object: ImageObject;
+  scale: number;
+  interactive: boolean;
+  handlers: ImageHandleHandlers;
+}) {
+  const corners = cornerPoints(object);
+  const outline = [corners.nw, corners.ne, corners.se, corners.sw].map((point) => point.join(",")).join(" ");
+  const [handleX, handleY] = rotateHandlePoint(object, ROTATE_HANDLE_PX / scale);
+  const topMiddle = [(corners.nw[0] + corners.ne[0]) / 2, (corners.nw[1] + corners.ne[1]) / 2];
+
+  const common = {
+    r: 6 / scale,
+    fill: "#ffffff",
+    stroke: SELECT_COLOR,
+    strokeWidth: 2 / scale,
+    pointerEvents: "all" as const,
+  };
+  const wire = (handle: ImageHandle) => ({
+    onPointerDown: (event: React.PointerEvent<SVGElement>) => handlers.down(event, handle),
+    onPointerMove: handlers.move,
+    onPointerUp: (event: React.PointerEvent<SVGElement>) => handlers.up(event, true),
+    onPointerCancel: (event: React.PointerEvent<SVGElement>) => handlers.up(event, false),
+  });
+
+  return (
+    <g>
+      <polygon
+        points={outline}
+        fill="none"
+        stroke={SELECT_COLOR}
+        strokeWidth={1.5 / scale}
+        strokeDasharray={`${4 / scale} ${3 / scale}`}
+        pointerEvents="none"
+      />
+      {interactive && (
+        <>
+          <line x1={topMiddle[0]} y1={topMiddle[1]} x2={handleX} y2={handleY} stroke={SELECT_COLOR} strokeWidth={1.5 / scale} pointerEvents="none" />
+          <circle cx={handleX} cy={handleY} {...common} style={{ cursor: "grab", touchAction: "none" }} {...wire("rotate")} />
+          {CORNERS.map((corner) => (
+            <circle
+              key={corner}
+              cx={corners[corner][0]}
+              cy={corners[corner][1]}
+              {...common}
+              style={{ cursor: CURSORS[corner], touchAction: "none" }}
+              {...wire(corner)}
+            />
+          ))}
+        </>
+      )}
     </g>
   );
 }

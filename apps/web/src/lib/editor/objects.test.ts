@@ -5,9 +5,11 @@ import {
   exportable,
   isMeaningfulDraft,
   makeShape,
+  newImageObject,
   newTextObject,
   pagesWithObjects,
   pointCount,
+  referencedAssetIds,
   removeObject,
   toExport,
   translateObject,
@@ -21,6 +23,7 @@ const page = { width: 100, height: 200 };
 const style: DrawStyle = { color: "#112233", width: 3, filled: false, fillColor: "#ffe08a" };
 const a = newTextObject("a", 1, 10, 20);
 const b = newTextObject("b", 2, 30, 40, { text: "Second", bold: true });
+const asset = { id: "asset-1", width: 400, height: 200 };
 
 function draft(overrides: Partial<ShapeDraft>): ShapeDraft {
   return { kind: "line", page: 1, x1: 0, y1: 0, x2: 0, y2: 0, points: [], ...overrides };
@@ -43,6 +46,26 @@ describe("newTextObject", () => {
       align: "left",
     });
     expect(b).toMatchObject({ page: 2, text: "Second", bold: true });
+  });
+});
+
+describe("newImageObject", () => {
+  it("starts upright, uncropped and keeping its shape", () => {
+    expect(newImageObject("i", 2, asset, 5, 6, 80, 40)).toEqual({
+      id: "i",
+      type: "image",
+      page: 2,
+      assetId: "asset-1",
+      x: 5,
+      y: 6,
+      w: 80,
+      h: 40,
+      rotation: 0,
+      nw: 400,
+      nh: 200,
+      crop: [0, 0, 0, 0],
+      keepRatio: true,
+    });
   });
 });
 
@@ -69,6 +92,11 @@ describe("translateObject", () => {
   it("keeps a shape's whole outline on the page", () => {
     const shape = makeShape("s", draft({ x1: 10, y1: 10, x2: 30, y2: 20 }), style);
     expect(translateObject(shape, -50, 500, page)).toMatchObject({ x1: 0, y1: 190, x2: 20, y2: 200 });
+  });
+
+  it("keeps an image's centre on the page", () => {
+    const picture = newImageObject("i", 1, asset, 10, 10, 40, 20);
+    expect(translateObject(picture, 500, 500, page)).toMatchObject({ x: 80, y: 190 });
   });
 });
 
@@ -116,6 +144,12 @@ describe("exportable", () => {
     ];
     expect(exportable(objects)).toEqual([kept]);
   });
+
+  it("drops an image that has shrunk to nothing", () => {
+    const real = newImageObject("real", 1, asset, 0, 0, 40, 20);
+    const tiny = newImageObject("tiny", 1, asset, 0, 0, 0.5, 20);
+    expect(exportable([tiny, real])).toEqual([real]);
+  });
 });
 
 describe("toExport", () => {
@@ -148,16 +182,40 @@ describe("toExport", () => {
       { type: "freehand", page: 3, points: [[1.23, 2.35], [3, 4]], color: "#123456", width: 0.5 },
     ]);
   });
+
+  it("names the uploaded file for an image, and tidies its turn and crop", () => {
+    const picture: EditObject = {
+      ...newImageObject("i", 1, asset, 10.456, 20, 80.004, 40),
+      rotation: 450,
+      crop: [0.123456, 0, 0.1, 0],
+    };
+    expect(toExport([picture], (assetId) => `file-for-${assetId}`)).toEqual([
+      {
+        type: "image",
+        page: 1,
+        x: 10.46,
+        y: 20,
+        w: 80,
+        h: 40,
+        rotation: 90,
+        file_id: "file-for-asset-1",
+        crop: [0.1235, 0, 0.1, 0],
+      },
+    ]);
+  });
 });
 
 describe("counting", () => {
-  it("counts text boxes and drawings and describes them", () => {
+  it("counts text boxes, drawings and images and describes them", () => {
     const shape = makeShape("s", draft({ x2: 50 }), style);
-    const counts = countObjects(toExport([a, b, shape]));
-    expect(counts).toEqual({ text: 2, drawings: 1 });
-    expect(describeCounts(counts)).toBe("2 text boxes and 1 drawing");
+    const picture = newImageObject("i", 1, asset, 0, 0, 40, 20);
+    const counts = countObjects(toExport([a, b, shape, picture]));
+    expect(counts).toEqual({ text: 2, drawings: 1, images: 1 });
+    expect(describeCounts(counts)).toBe("2 text boxes, 1 drawing and 1 image");
+    expect(describeCounts({ text: 2, drawings: 1 })).toBe("2 text boxes and 1 drawing");
     expect(describeCounts({ text: 1, drawings: 0 })).toBe("1 text box");
-    expect(describeCounts({ text: 0, drawings: 3 })).toBe("3 drawings");
+    expect(describeCounts({ text: 0, drawings: 0, images: 3 })).toBe("3 images");
+    expect(describeCounts({ text: 0, drawings: 0, images: 0 })).toBe("nothing");
   });
 });
 
@@ -175,5 +233,14 @@ describe("pointCount", () => {
       a,
     ];
     expect(pointCount(strokes)).toBe(5);
+  });
+});
+
+describe("referencedAssetIds", () => {
+  it("lists each image once, however many times it is placed", () => {
+    const first = newImageObject("i1", 1, asset, 0, 0, 10, 10);
+    const second = newImageObject("i2", 2, asset, 0, 0, 10, 10);
+    const other = newImageObject("i3", 1, { id: "asset-2", width: 10, height: 10 }, 0, 0, 10, 10);
+    expect([...referencedAssetIds([a, first, second, other])].sort()).toEqual(["asset-1", "asset-2"]);
   });
 });

@@ -5,8 +5,11 @@ export interface PageSize {
 
 export type Point = [number, number];
 export type TextAlign = "left" | "center" | "right";
+/** Left, top, right and bottom, each a fraction of the image (0 to 0.9). */
+export type Crop = [number, number, number, number];
 
-export type Tool = "select" | "text" | "line" | "arrow" | "rect" | "ellipse" | "pen" | "eraser";
+/** "place" means an image or signature is waiting to be put on a page with a click. */
+export type Tool = "select" | "text" | "line" | "arrow" | "rect" | "ellipse" | "pen" | "eraser" | "place";
 
 interface Base {
   id: string;
@@ -57,5 +60,23 @@ export interface FreehandObject extends Base {
   width: number;
 }
 
+/** An image or signature. The box (x, y, w, h) is turned clockwise about its centre by rotation degrees. */
+export interface ImageObject extends Base {
+  type: "image";
+  assetId: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: number;
+  /** Natural pixel size of the source image, used to scale a crop. */
+  nw: number;
+  nh: number;
+  crop: Crop;
+  keepRatio: boolean;
+}
+
 export type ShapeObject = LineObject | BoxObject | FreehandObject;
-export type EditObject = TextObject | ShapeObject;
+/** Everything that is not text: shapes and images, stacked in the order they were made. */
+export type DrawnObject = ShapeObject | ImageObject;
+export type EditObject = TextObject | DrawnObject;

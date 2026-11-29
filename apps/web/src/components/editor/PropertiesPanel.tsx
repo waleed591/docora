@@ -1,12 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Trash2, Underline, type LucideIcon } from "lucide-react";
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  Italic,
+  RotateCcw,
+  RotateCw,
+  Trash2,
+  Underline,
+  type LucideIcon,
+} from "lucide-react";
 import { buttonStyles } from "@/components/ui/button-styles";
+import { MAX_CROP_SUM, MAX_IMAGE_SIZE, MIN_IMAGE_SIZE, normalizeAngle, setCrop, setImageSize } from "@/lib/editor/images";
 import type { DrawStyle, ObjectPatch } from "@/lib/editor/objects";
 import { MAX_STROKE, MIN_STROKE } from "@/lib/editor/shapes";
 import { isLatinText, MAX_SIZE, MAX_TEXT_LENGTH, MIN_SIZE, normalizeText } from "@/lib/editor/text-rules";
-import type { BoxObject, EditObject, TextAlign, TextObject, Tool } from "@/lib/editor/types";
+import type { BoxObject, Crop, EditObject, ImageObject, ShapeObject, TextAlign, TextObject, Tool } from "@/lib/editor/types";
 import { cn } from "@/lib/cn";
 
 const SWATCHES = ["#000000", "#d11a2a", "#1a56d1", "#14833b", "#c46a00"];
@@ -20,26 +32,50 @@ const TOOL_NAMES: Partial<Record<Tool, string>> = {
   pen: "freehand stroke",
 };
 
-function SizeField({ value, disabled, onValid }: { value: number; disabled: boolean; onValid: (size: number) => void }) {
+/** A number box that lets you type freely, and applies the value as soon as it is valid. */
+function NumberField({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step,
+  disabled,
+  onValid,
+}: {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  disabled: boolean;
+  onValid: (value: number) => void;
+}) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
-    <input
-      id="editor-size"
-      type="number"
-      min={MIN_SIZE}
-      max={MAX_SIZE}
-      step={0.5}
-      value={draft ?? String(value)}
-      disabled={disabled}
-      onFocus={() => setDraft(String(value))}
-      onBlur={() => setDraft(null)}
-      onChange={(event) => {
-        setDraft(event.target.value);
-        const parsed = Number(event.target.value);
-        if (event.target.value !== "" && Number.isFinite(parsed) && parsed >= MIN_SIZE && parsed <= MAX_SIZE) onValid(parsed);
-      }}
-      className={field}
-    />
+    <div>
+      <label htmlFor={id} className="block text-sm font-medium">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={draft ?? String(value)}
+        disabled={disabled}
+        onFocus={() => setDraft(String(value))}
+        onBlur={() => setDraft(null)}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          const parsed = Number(event.target.value);
+          if (event.target.value !== "" && Number.isFinite(parsed) && parsed >= min && parsed <= max) onValid(parsed);
+        }}
+        className={cn(field, "mt-1.5")}
+      />
+    </div>
   );
 }
 
@@ -205,14 +241,17 @@ function TextControls({
         )}
       </div>
 
-      <div>
-        <label htmlFor="editor-size" className="block text-sm font-medium">
-          Size (points)
-        </label>
-        <div className="mt-1.5">
-          <SizeField key={selected.id} value={selected.size} disabled={disabled} onValid={(size) => onChange({ size }, `size:${selected.id}`)} />
-        </div>
-      </div>
+      <NumberField
+        key={selected.id}
+        id="editor-size"
+        label="Size (points)"
+        value={selected.size}
+        min={MIN_SIZE}
+        max={MAX_SIZE}
+        step={0.5}
+        disabled={disabled}
+        onValid={(size) => onChange({ size }, `size:${selected.id}`)}
+      />
 
       <ColorControl
         id="editor-color"
@@ -252,7 +291,7 @@ function ShapeControls({
   disabled,
   onChange,
 }: {
-  selected: Exclude<EditObject, TextObject>;
+  selected: ShapeObject;
   drawStyle: DrawStyle;
   disabled: boolean;
   onChange: (patch: ObjectPatch, key: string) => void;
@@ -282,6 +321,137 @@ function ShapeControls({
   );
 }
 
+const round1 = (value: number) => Math.round(value * 10) / 10;
+
+function ImageControls({
+  selected,
+  disabled,
+  onReplace,
+}: {
+  selected: ImageObject;
+  disabled: boolean;
+  onReplace: (updated: EditObject, key: string | null) => void;
+}) {
+  const id = selected.id;
+  const crops: Array<{ label: string; index: 0 | 1 | 2 | 3; opposite: 0 | 1 | 2 | 3 }> = [
+    { label: "Crop left (%)", index: 0, opposite: 2 },
+    { label: "Crop top (%)", index: 1, opposite: 3 },
+    { label: "Crop right (%)", index: 2, opposite: 0 },
+    { label: "Crop bottom (%)", index: 3, opposite: 1 },
+  ];
+  const cropped = selected.crop.some((value) => value > 0);
+
+  function turn(delta: number) {
+    onReplace({ ...selected, rotation: normalizeAngle(selected.rotation + delta) }, null);
+  }
+
+  return (
+    <>
+      <div>
+        <label htmlFor="image-rotation" className="block text-sm font-medium">
+          Rotation: {Math.round(selected.rotation)}°
+        </label>
+        <input
+          id="image-rotation"
+          type="range"
+          min={-180}
+          max={180}
+          step={1}
+          value={Math.round(selected.rotation)}
+          disabled={disabled}
+          onChange={(event) => onReplace({ ...selected, rotation: normalizeAngle(Number(event.target.value)) }, `rotation:${id}`)}
+          className="mt-1.5 w-full accent-[var(--accent)]"
+        />
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" disabled={disabled} onClick={() => turn(-90)} className={buttonStyles({ variant: "secondary", size: "sm" })}>
+            <RotateCcw className="h-4 w-4" aria-hidden />
+            90° left
+          </button>
+          <button type="button" disabled={disabled} onClick={() => turn(90)} className={buttonStyles({ variant: "secondary", size: "sm" })}>
+            <RotateCw className="h-4 w-4" aria-hidden />
+            90° right
+          </button>
+          <button type="button" disabled={disabled || selected.rotation === 0} onClick={() => onReplace({ ...selected, rotation: 0 }, null)} className={buttonStyles({ variant: "ghost", size: "sm" })}>
+            Reset
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <NumberField
+          key={`w-${id}-${round1(selected.w)}`}
+          id="image-width"
+          label="Width (pt)"
+          value={round1(selected.w)}
+          min={MIN_IMAGE_SIZE}
+          max={MAX_IMAGE_SIZE}
+          step={1}
+          disabled={disabled}
+          onValid={(w) => onReplace(setImageSize(selected, { w }), `size:${id}`)}
+        />
+        <NumberField
+          key={`h-${id}-${round1(selected.h)}`}
+          id="image-height"
+          label="Height (pt)"
+          value={round1(selected.h)}
+          min={MIN_IMAGE_SIZE}
+          max={MAX_IMAGE_SIZE}
+          step={1}
+          disabled={disabled}
+          onValid={(h) => onReplace(setImageSize(selected, { h }), `size:${id}`)}
+        />
+      </div>
+      <label className="flex cursor-pointer items-center gap-3 text-sm">
+        <input
+          type="checkbox"
+          checked={selected.keepRatio}
+          disabled={disabled}
+          onChange={(event) => onReplace({ ...selected, keepRatio: event.target.checked }, null)}
+          className="h-4 w-4 accent-[var(--accent)]"
+        />
+        Keep proportions
+      </label>
+
+      <div>
+        <p className="text-sm font-medium">Crop</p>
+        <div className="mt-1.5 grid grid-cols-2 gap-3">
+          {crops.map(({ label, index, opposite }) => (
+            <NumberField
+              key={`${index}-${id}-${selected.crop[index]}`}
+              id={`image-crop-${index}`}
+              label={label}
+              value={Math.round(selected.crop[index] * 100)}
+              min={0}
+              max={Math.round((MAX_CROP_SUM - selected.crop[opposite]) * 100)}
+              step={1}
+              disabled={disabled}
+              onValid={(percent) => {
+                const next = [...selected.crop] as Crop;
+                next[index] = Math.min(percent / 100, MAX_CROP_SUM - selected.crop[opposite]);
+                onReplace(setCrop(selected, next), `crop:${id}`);
+              }}
+            />
+          ))}
+        </div>
+        <button
+          type="button"
+          disabled={disabled || !cropped}
+          onClick={() => onReplace(setCrop(selected, [0, 0, 0, 0]), null)}
+          className={cn(buttonStyles({ variant: "ghost", size: "sm" }), "mt-2")}
+        >
+          Reset crop
+        </button>
+        <p className="mt-1.5 text-xs text-muted">Cropping hides part of the picture without changing your original file.</p>
+      </div>
+
+      <p className="text-xs text-muted">
+        Drag the round corner handles to resize and the top handle to rotate. Hold Shift while resizing to switch proportions on or off,
+        or while rotating to snap to 15°.
+      </p>
+    </>
+  );
+}
+
 interface Props {
   tool: Tool;
   selected: EditObject | null;
@@ -289,9 +459,12 @@ interface Props {
   onDrawStyle: (patch: Partial<DrawStyle>) => void;
   textBoxCount: number;
   drawingCount: number;
+  imageCount: number;
   pageCount: number;
   disabled: boolean;
   onChange: (patch: ObjectPatch, key: string) => void;
+  /** Replaces the whole selected object. A null key means the change is its own undo step. */
+  onReplace: (updated: EditObject, key: string | null) => void;
   onDelete: () => void;
 }
 
@@ -302,13 +475,15 @@ export function PropertiesPanel({
   onDrawStyle,
   textBoxCount,
   drawingCount,
+  imageCount,
   pageCount,
   disabled,
   onChange,
+  onReplace,
   onDelete,
 }: Props) {
   const drawing = TOOL_NAMES[tool];
-  const total = textBoxCount + drawingCount;
+  const total = textBoxCount + drawingCount + imageCount;
 
   return (
     <aside
@@ -321,6 +496,8 @@ export function PropertiesPanel({
         <div className="mt-3 space-y-4">
           {selected.type === "text" ? (
             <TextControls selected={selected} disabled={disabled} onChange={onChange} />
+          ) : selected.type === "image" ? (
+            <ImageControls key={selected.id} selected={selected} disabled={disabled} onReplace={onReplace} />
           ) : (
             <ShapeControls selected={selected} drawStyle={drawStyle} disabled={disabled} onChange={onChange} />
           )}
@@ -358,23 +535,25 @@ export function PropertiesPanel({
       ) : (
         <div className="mt-3 space-y-3 text-sm text-muted">
           {tool === "text" && <p>Click anywhere on a page to add a text box there.</p>}
+          {tool === "place" && <p>Click on a page where you want the image or signature. Press Escape to cancel.</p>}
           {tool === "eraser" && <p>Click a mark you added to remove it, or hold the button and sweep across several. This only removes things you added.</p>}
           {tool === "select" && (
             <p>
-              Click something to change it. Drag it to move it, and drag the round handles on a line, arrow, rectangle or ellipse to resize
-              it. With it selected, the arrow keys nudge it (hold Shift for bigger steps) and Delete removes it.
+              Click something to change it. Drag it to move it, and drag the round handles to resize it (and to rotate an image). With it
+              selected, the arrow keys nudge it (hold Shift for bigger steps) and Delete removes it.
             </p>
           )}
           <p>
             {total === 0
               ? "Nothing added yet."
-              : `${textBoxCount} text box${textBoxCount === 1 ? "" : "es"} and ${drawingCount} drawing${drawingCount === 1 ? "" : "s"} on ${pageCount} page${pageCount === 1 ? "" : "s"}.`}
+              : `${textBoxCount} text box${textBoxCount === 1 ? "" : "es"}, ${drawingCount} drawing${drawingCount === 1 ? "" : "s"} and ${imageCount} image${imageCount === 1 ? "" : "s"} on ${pageCount} page${pageCount === 1 ? "" : "s"}.`}
           </p>
         </div>
       )}
 
       <p className="mt-6 border-t border-border pt-3 text-xs text-muted">
-        Everything you add sits on top of the page, with text above drawings. Text that is already in the PDF can&apos;t be edited here.
+        Everything you add sits on top of the page, with text above drawings and images. Text and images that are already in the PDF
+        can&apos;t be edited here.
       </p>
     </aside>
   );
