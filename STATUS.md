@@ -1,8 +1,11 @@
 # Project status
 
-Last updated after the Edit PDF images and signatures batch. Backend test suite: 300 passing.
-The frontend has Vitest unit tests for the page-order, split, range, history, text, shape, image and signature logic
-(`npm test`). Lint, type-check and the production build are clean.
+Last updated after the Edit PDF annotations batch (B5).
+
+**Tests.** Frontend: 156 passing (Vitest), with lint, type-check and the production build clean. Backend: 321 tests.
+The last full run I have seen was 316 passing, with 5 annotation tests failing because they sampled a pixel on a note
+icon's centre line. A fix to those two sample points was supplied, and a re-run showing 321 passing has not yet been
+confirmed.
 
 ## Working (built, automated tests, and checked in the browser with real files)
 
@@ -46,15 +49,17 @@ The frontend has Vitest unit tests for the page-order, split, range, history, te
   images), then the pages of the actual converted PDF.
 - Edit PDF: a zoomable viewer with a thumbnail sidebar, page navigation and full screen; text boxes (size, colour, bold,
   italic, underline, alignment), lines, arrows, rectangles, ellipses, freehand strokes, an eraser for marks you added,
-  move and resize, undo and redo, and a checked export. Added text and drawings sit on top of the page; text already in
-  the PDF is not editable.
+  move and resize, undo and redo, and a checked export. Images (PNG, JPG, WebP) can be placed, moved, resized, rotated
+  and cropped, and signatures can be drawn, typed or uploaded and placed the same way. Added items sit on top of the
+  page; text and images already in the PDF are not editable.
 
 ## Built, awaiting confirmation in the browser
 
-- **Edit PDF images and signatures:** insert PNG, JPG or WebP images, and add signatures (drawn, typed or uploaded, with
-  optional background removal and reuse within the session). Move, resize, rotate and crop (typed percentages). The
-  server side is covered by automated tests (position, rotation direction, transparency, crop, JPEG embedding, limits).
-  The on-screen behaviour has not yet been confirmed on real files.
+- **Edit PDF annotations (B5):** highlight, underline, strikethrough (snapping to lines of text on unrotated pages, or
+  marking the box you drag over scans, pictures and turned pages), optional comments on them, and sticky notes. They are
+  saved as real PDF annotations. The backend is covered by automated tests (annotation structure, colour, multiply
+  blend, placement on all four page rotations, existing links kept, limits). Not yet confirmed: how the editor behaves
+  on real files, and how the saved file looks in other PDF viewers.
 - The typed page-number fallback, shown when page previews can't load.
 
 ## Not built yet
@@ -67,9 +72,9 @@ The frontend has Vitest unit tests for the page-order, split, range, history, te
 - All AI tools: summariser, chat with PDF, invoice and contract extraction, comparison, translation, key dates.
 
 **Not on the site yet**
-- Edit PDF: real annotations (highlight, underline, strikethrough, sticky notes, comments), redaction, a drag-to-crop box
-  for images, fonts other than Helvetica, replacing images that are already in the PDF, and page organisation,
-  watermark, page numbers and passwords inside the editor (they exist as separate tools). See docs/EDITOR_PLAN.md.
+- Edit PDF: redaction, a drag-to-crop box for images, fonts other than Helvetica, replacing images that are already in
+  the PDF, and page organisation, watermark, page numbers and passwords inside the editor (they exist as separate
+  tools). See docs/EDITOR_PLAN.md.
 - Flatten PDF and Repair PDF.
 - Batch OCR.
 - Legacy Office formats (.doc, .xls, .ppt).
@@ -121,11 +126,16 @@ The frontend has Vitest unit tests for the page-order, split, range, history, te
 - Cropping an image is done with typed percentages in the panel, not with a box on the page.
 - Strokes are simplified (wobbles under 0.6 points are smoothed out) and capped at 2,000 points each and 50,000 in total.
   There is no transparency, dashed lines or shadows, and the eraser removes whole marks, not parts of a stroke.
-- Up to 500 items, 30 of them images, made from at most 20 different image files, in one save.
+- Up to 500 items, 30 of them images (the server allows 50), made from at most 20 different image files, in one save.
 - Images are kept at about 300 DPI at the size they are placed, so a huge photo placed small is reduced before it is saved.
 - Signatures are pictures, not certified digital signatures. Typed signature styles depend on the fonts on your computer.
 - The images you place stay in your browser until you save, and are then sent through the normal checked upload. They
   are deleted with your other temporary files. If a long session lets them expire, the editor sends them again once.
+- Annotations: highlights, underlines and strikethroughs snap to lines of text only on pages that are not turned, and
+  only for text set horizontally. Elsewhere they mark the box you drag. Snapping follows PDF text boxes, so
+  highlighting part of a word marks the width you dragged. They can't be moved (delete and mark again), while notes can.
+  Up to 200 annotations, 100 boxes in one markup and 2,000 characters per comment. No pop-up notes, replies or squiggly
+  underline.
 - Closing the tab with unsaved edits asks you to confirm. The undo history is in memory.
 - Dragging, drawing and rotating use pointer events, which should also work with touch, but this has not been tried.
 - The text position is accurate to the first line's baseline using the browser's font metrics. On a browser that

@@ -219,9 +219,10 @@ rotation already applied. An area outside the image returns `400 invalid_crop`.
 
 `POST /api/tools/edit-pdf` with `{ "file_id": "…", "objects": [ … ] }` (1 to 500 objects). It starts a job and returns
 `<name>-edited.pdf`. Original pages are kept as they are, and only the pages you edited are touched. Before the result is
-offered, the server reopens it, checks the page count and renders every edited page (up to 25). If a check fails the job
-fails with `export_invalid` and nothing is offered. A job that saves nothing is refused with `400 nothing_to_save`, and
-a page beyond the end with `400 invalid_page`.
+offered, the server reopens it, checks the page count, renders every edited page (up to 25) and confirms every annotated
+page holds at least the annotations it should. If a check fails the job fails with `export_invalid` and nothing is
+offered. A job that saves nothing is refused with `400 nothing_to_save`, and a page beyond the end with
+`400 invalid_page`.
 
 Coordinates are PDF points measured from the top-left of the page **as displayed** (after the page's own rotation),
 and colours are `#rrggbb`. Each object has `type` and `page`, plus:
@@ -233,6 +234,8 @@ and colours are `#rrggbb`. Each object has `type` and `page`, plus:
 | `rect`, `ellipse` | `x`, `y` (top-left of the box), `w`, `h` (at least 0.5), `color` (outline), `width` (0.5 to 40), `fill` (a colour, or null for none) |
 | `freehand` | `points` (a list of `[x, y]`, 2 to 2,000 each, 50,000 in total across the request), `color`, `width` |
 | `image` | `x`, `y`, `w`, `h` (the image's box before it is turned; `w` and `h` at least 1), `rotation` (degrees clockwise about the centre, -360 to 360), `file_id` (an image already uploaded with `POST /api/uploads`), `crop` (`[left, top, right, bottom]`, each a fraction from 0 to 0.9, with at most 0.9 removed along either direction) |
+| `highlight`, `underline`, `strikeout` | `color`, `rects` (1 to 100 rectangles as `[x0, y0, x1, y1]` in points from the top-left of the page as displayed, each at least 0.5 points wide and tall), `comment` (optional, up to 2,000 characters). Saved as a real PDF annotation with `QuadPoints`, so other viewers show it as a highlight, underline or strikethrough. A highlight blends with the text beneath it (multiply) |
+| `note` | `x`, `y` (top-left of the 20 point icon), `text` (up to 2,000 characters; a note with nothing written is left out), `color`. Saved as a real PDF sticky note (`Text` annotation) |
 
 An image (including a signature, which is just an image) is placed by first uploading it (PNG, JPG or WebP) through the
 normal upload route and then naming its `file_id`. At most 50 images may be placed in one request, made from at most 20
@@ -241,9 +244,15 @@ an unknown or expired one with `404 file_not_found`. Transparent PNGs and WebPs 
 stay JPEG, and a picture is kept at no more than about 300 DPI at the size it is placed. The job fails with
 `image_damaged` if an image can't be read, or `images_too_large` if the images are too large to process together.
 
-On each page the drawings and images are placed first, in the order given, and text boxes go on top of them. Text can
-only use characters from the built-in PDF fonts (Latin letters, numbers and common symbols, plus a new line), otherwise
-`400 unsupported_characters`. Too many points returns `400 too_many_points`.
+On each page the drawings and images are placed first, in the order given, and text boxes go on top of them.
+Highlights, underlines, strikethroughs and notes are then added as real PDF annotations, using the page's rotation, so
+they show correctly on turned pages and a note's icon stays upright. They are added to the page's own annotation list,
+so links and annotations already in the PDF are kept. At most 200 annotations can be added at once
+(`400 too_many_annotations`).
+
+Text can only use characters from the built-in PDF fonts (Latin letters, numbers and common symbols, plus a new line),
+otherwise `400 unsupported_characters`. A comment on a highlight or note may use any characters. Too many points
+returns `400 too_many_points`.
 
 ### Information routes
 

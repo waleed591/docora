@@ -21,14 +21,17 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
   slider drags are one undo step, and an eraser sweep is one undo step.
 - **Coordinates:** PDF points on the page as displayed (after the page's own rotation), independent of zoom. The server
   turns the page upright before drawing, as the watermark and page-number tools do. The editor and the server share the
-  same constants for line height, baseline, underline and arrow-head geometry, so what you see is what is saved.
+  same constants for line height, baseline, underline, arrow-head and annotation geometry, so what you see is what is
+  saved.
 - **Stacking:** drawings and images go on a page first, in the order they were made, and text boxes go on top. The editor
-  draws them the same way.
+  draws them the same way. Annotations are separate, real PDF annotations that sit above the page content.
 - **Images and signatures:** an image the editor holds stays in the browser until you save. Only the images actually
   placed are then sent through the normal checked upload route, and the edit request names them. A signature is an
   ordinary image (drawn, typed or uploaded), and is not a certified digital signature.
-- **Annotations (planned):** highlight, underline, strikethrough and notes as real PDF annotations. Text, images, shapes,
-  freehand and signatures are drawn into the page content on export.
+- **Annotations:** highlight, underline, strikethrough and sticky notes are saved as real PDF annotations (`Highlight`,
+  `Underline`, `StrikeOut`, `Text`) with appearance streams, so other viewers show them as annotations. Highlights use
+  the multiply blend so the text stays readable. Text, images, shapes, freehand and signatures are drawn into the page
+  content on export. Markup snaps to lines of text on unrotated pages.
 - **Redaction (planned):** permanent, by rendering redacted pages to images with the redactions burned in. A test must
   prove the redacted text is absent from the output.
 - **Existing text and images:** not editable in place. "Cover and replace" is the only option offered, labelled as an
@@ -41,7 +44,7 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 2. Page assembly, Merge by page, visual Split, Organize pages. Done.
 3. Result previews and live option previews. Done.
 4. OCR beside the page, Office source details. Done.
-5. Edit PDF workspace, in steps (below). B1 to B3 are done, B4 is built.
+5. Edit PDF workspace, in steps (below). B1 to B4 are done, B5 is built and awaiting a browser check.
 6. Then: AI tools, Flatten and Repair PDF, accounts, final hardening (CSP, isolation, Redis).
 
 ### Edit PDF workspace steps
@@ -51,8 +54,8 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 | B1 | Viewer: zoom, fit width and fit page, page navigation, full screen, thumbnail sidebar, virtualised pages | Working |
 | B2 | Editing state with undo and redo, the export request, output validation | Working |
 | B3 | Text styling (size, colour, bold, italic, underline, alignment), line, arrow, rectangle, ellipse, freehand, eraser for your own marks, move and resize | Working |
-| B4 | Images (insert, move, resize, rotate, crop in the panel) and signatures (draw, type, upload) | Built, awaiting test. The server side has automated tests (position, rotation direction, transparency, crop, JPEG embedding, limits). The on-screen behaviour has not been confirmed in the browser |
-| B5 | Real annotations: highlight, underline, strikethrough, sticky notes and comments | Not started |
+| B4 | Images (insert, move, resize, rotate, crop in the panel) and signatures (draw, type, upload) | Working |
+| B5 | Real annotations: highlight, underline, strikethrough, sticky notes and comments | Built, awaiting test. Backend tests cover the annotation structure, colour, blend, and placement on all four page rotations. The browser behaviour, and how other PDF viewers show the saved file, have not been confirmed |
 | B6 | Redaction, password protection and removal inside the editor, watermark and page numbers inside the editor | Not started |
 
 ## Feature checklist
@@ -122,7 +125,7 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 | Alignment (left, centre, right) | Working |
 | Resize a text box | Partial: its size follows the font size. There is no drag handle |
 | Font family | Not supported yet: Helvetica only |
-| Characters outside Latin letters, numbers and common symbols | Not supported: Saving is switched off with a message until they are removed |
+| Characters outside Latin letters, numbers and common symbols | Not supported: saving is switched off with a message until they are removed |
 | Edit text that is already in the PDF | Not supported: added text is an overlay, and the panel says so |
 
 ### Edit PDF workspace: drawing and images
@@ -132,23 +135,29 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 | Freehand pen | Working |
 | Move shapes, resize lines and boxes with handles, restyle (colour, thickness, fill) | Working |
 | Eraser for marks you added (click, or sweep several as one undo step) | Working |
-| Insert an image (PNG, JPG, WebP) and place it with a click | Built, awaiting test |
-| Move, resize (corner handles, keep proportions, Shift toggles), delete an image | Built, awaiting test |
-| Rotate an image (handle, slider, 90 degree buttons, Shift snaps to 15 degrees) | Built, awaiting test |
-| Crop an image | Partial: typed percentages from each edge, no drag-to-crop box. Built, awaiting test |
-| Transparency kept for PNG and WebP, photos kept as JPEG, about 300 DPI at the placed size | Built, awaiting test |
+| Insert an image (PNG, JPG, WebP) and place it with a click | Working |
+| Move, resize (corner handles, keep proportions, Shift toggles), delete an image | Working |
+| Rotate an image (handle, slider, 90 degree buttons, Shift snaps to 15 degrees) | Working |
+| Crop an image | Partial: typed percentages from each edge, no drag-to-crop box |
+| Transparency kept for PNG and WebP, photos kept as JPEG, about 300 DPI at the placed size | Working |
 | Replace or edit an image that is already in the PDF | Not supported |
 | Flip, opacity, shadows | Not supported |
 
 ### Edit PDF workspace: annotations, security and signing
 | Feature | Status |
 | --- | --- |
-| Highlight, underline, strikethrough | Not started (B5) |
-| Sticky notes and comments | Not started (B5) |
-| Signature by drawing | Built, awaiting test |
-| Signature by typing (four styles) | Built, awaiting test |
-| Signature by uploading an image, with optional white-background removal | Built, awaiting test |
-| Reuse a signature made earlier in the session | Built, awaiting test |
+| Highlight, underline, strikethrough as real PDF annotations, snapping to lines of text | Built, awaiting test |
+| Markup over a scan, a picture or a turned page (marks the box you drag) | Built, awaiting test |
+| Comment on a highlight, underline or strikethrough | Built, awaiting test |
+| Sticky notes (place, type the comment, move) | Built, awaiting test |
+| Eraser and Delete for annotations | Built, awaiting test |
+| Existing links and annotations in the PDF are kept | Built, awaiting test (covered by a backend test) |
+| Pop-up notes, replies, squiggly underline | Not supported |
+| Move a highlight, underline or strikethrough | Not supported: delete it and mark again, as in other viewers |
+| Signature by drawing | Working |
+| Signature by typing (four styles) | Working |
+| Signature by uploading an image, with optional white-background removal | Working |
+| Reuse a signature made earlier in the session | Working |
 | A certified digital signature | Not supported: a signature here is a picture |
 | Redaction | Not started (B6) |
 | Password protection, and removal with the password | Working as separate tools (Protect, Unlock). Not inside the editor yet (B6) |
@@ -159,8 +168,9 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 | --- | --- |
 | Generate a valid downloadable PDF | Working |
 | Original content preserved: only the pages you edited are touched | Working |
-| Edits preserved (text, shapes, drawings; images once confirmed) | Working for text, shapes and drawings. Images: built, awaiting test |
-| Output checked before download is offered (opens, page count, edited pages draw) | Working |
+| Edits preserved (text, shapes, drawings, images, signatures) | Working |
+| Annotations preserved in the saved file | Built, awaiting test |
+| Output checked before download is offered (opens, page count, edited pages draw, annotated pages hold their annotations) | Working for the first three checks. The annotation check is built, awaiting test |
 | A failed check fails the job and never offers a download | Working (tested) |
 | Undo and redo (buttons, Ctrl+Z, Ctrl+Y) | Working |
 | A warning before leaving the page with unsaved edits | Working |
