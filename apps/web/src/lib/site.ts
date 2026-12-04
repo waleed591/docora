@@ -56,7 +56,7 @@ const ALL_TOOLS: Tool[] = [
     "PDF tools",
     true
   ),
-  t("edit-pdf", "Edit PDF", "View your PDF and add text, shapes and drawings on any page.", PenLine, "PDF tools", true),
+  t("edit-pdf", "Edit PDF", "View your PDF and add text, shapes, drawings, images and signatures on any page.", PenLine, "PDF tools", true),
   t("protect-pdf", "Protect PDF", "Lock a PDF with a password.", Lock, "PDF tools"),
   t("unlock-pdf", "Unlock PDF", "Remove a password from a PDF you have access to.", Unlock, "PDF tools"),
   t("watermark-pdf", "Add watermark", "Stamp text or an image on every page.", Droplets, "PDF tools"),

@@ -13,6 +13,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 from app.core.errors import AppError
+from app.engines.annotate import MarkupObject, NoteObject, add_annotations
 from app.engines.images import _check_total_pixels, _open
 from app.engines.pdf_edit import _engine_errors, ensure_latin_text
 from app.engines.render import render_thumbnail_png
@@ -107,7 +108,7 @@ class ImageObject:
     photo: bool = False  # a JPEG photo, which is embedded as a JPEG rather than as lossless pixels
 
 
-EditObject = Union[TextObject, LineObject, BoxObject, PathObject, ImageObject]
+EditObject = Union[TextObject, LineObject, BoxObject, PathObject, ImageObject, MarkupObject, NoteObject]
 
 
 def normalize_text(text: str) -> str:
@@ -320,52 +321,66 @@ def _draw_object(pdf: canvas.Canvas, obj: EditObject, page_height: float, images
 def apply_edits(input_path: Path, output_path: Path, objects: list[EditObject]) -> list[int]:
     """Draw the objects on their pages. Returns the numbers of the pages that were changed.
 
-    Only edited pages are touched. Each is turned upright first, so the overlay is drawn in the orientation the
-    reader sees, as the watermark and page-number tools do. On each page the drawings and images go down first, in
-    the order they were made, and the text boxes go on top of them.
+    Only edited pages are touched. Pages with text, drawings or images are turned upright first, so the overlay is
+    drawn in the orientation the reader sees. On each page the drawings and images go down first, in the order they
+    were made, and the text boxes go on top. Highlights, underlines, strikethroughs and notes are then added as real
+    PDF annotations, which are placed using the page's rotation at that point.
     """
+    annotations = [obj for obj in objects if isinstance(obj, (MarkupObject, NoteObject))]
+    overlay_objects = [obj for obj in objects if not isinstance(obj, (MarkupObject, NoteObject))]
+
     by_page: dict[int, list[EditObject]] = defaultdict(list)
-    for obj in objects:
+    for obj in overlay_objects:
         by_page[obj.page].append(obj)
-    edited = sorted(by_page)
+    overlay_pages = sorted(by_page)
+    edited = sorted(set(overlay_pages) | {obj.page for obj in annotations})
 
     with _engine_errors("edit_failed", "Your changes couldn't be applied. The PDF may be damaged."):
-        images = _prepare_images(objects)
+        images = _prepare_images(overlay_objects)
         writer = PdfWriter(clone_from=str(input_path))
 
-        boxes: dict[int, tuple[float, float, float, float]] = {}
-        for number in edited:
-            page = writer.pages[number - 1]
-            page.transfer_rotation_to_content()
-            box = page.cropbox
-            boxes[number] = (float(box.left), float(box.bottom), float(box.width), float(box.height))
+        if overlay_pages:
+            boxes: dict[int, tuple[float, float, float, float]] = {}
+            for number in overlay_pages:
+                page = writer.pages[number - 1]
+                page.transfer_rotation_to_content()
+                box = page.cropbox
+                boxes[number] = (float(box.left), float(box.bottom), float(box.width), float(box.height))
 
-        buffer = io.BytesIO()
-        first = boxes[edited[0]]
-        pdf = canvas.Canvas(buffer, pagesize=(first[2], first[3]))
-        for number in edited:
-            _left, _bottom, width, height = boxes[number]
-            pdf.setPageSize((width, height))
-            drawings = [obj for obj in by_page[number] if not isinstance(obj, TextObject)]
-            texts = [obj for obj in by_page[number] if isinstance(obj, TextObject)]
-            for obj in drawings + texts:
-                _draw_object(pdf, obj, height, images)
-            pdf.showPage()
-        pdf.save()
-        buffer.seek(0)
-        overlay = PdfReader(buffer)
+            buffer = io.BytesIO()
+            first = boxes[overlay_pages[0]]
+            pdf = canvas.Canvas(buffer, pagesize=(first[2], first[3]))
+            for number in overlay_pages:
+                _left, _bottom, width, height = boxes[number]
+                pdf.setPageSize((width, height))
+                drawings = [obj for obj in by_page[number] if not isinstance(obj, TextObject)]
+                texts = [obj for obj in by_page[number] if isinstance(obj, TextObject)]
+                for obj in drawings + texts:
+                    _draw_object(pdf, obj, height, images)
+                pdf.showPage()
+            pdf.save()
+            buffer.seek(0)
+            overlay = PdfReader(buffer)
 
-        for number, layer in zip(edited, overlay.pages):
-            left, bottom, _width, _height = boxes[number]
-            writer.pages[number - 1].merge_transformed_page(layer, Transformation().translate(left, bottom))
+            for number, layer in zip(overlay_pages, overlay.pages):
+                left, bottom, _width, _height = boxes[number]
+                writer.pages[number - 1].merge_transformed_page(layer, Transformation().translate(left, bottom))
+
+        add_annotations(writer, annotations)
 
         with open(output_path, "wb") as handle:
             writer.write(handle)
     return edited
 
 
-def validate_output(path: Path, expected_pages: int, edited_pages: list[int]) -> None:
-    """Check the saved file before it is offered: it opens, it has every page, and the edited pages draw."""
+def validate_output(
+    path: Path,
+    expected_pages: int,
+    edited_pages: list[int],
+    min_annotations: dict[int, int] | None = None,
+) -> None:
+    """Check the saved file before it is offered: it opens, it has every page, the edited pages draw,
+    and every annotated page holds at least the annotations it should."""
     try:
         reader = PdfReader(str(path))
         if reader.is_encrypted:
@@ -374,6 +389,11 @@ def validate_output(path: Path, expected_pages: int, edited_pages: list[int]) ->
             raise ValueError(f"expected {expected_pages} pages but found {len(reader.pages)}")
         for number in edited_pages[:MAX_VALIDATED_PAGES]:
             render_thumbnail_png(path, number, 120)
+        for number, minimum in (min_annotations or {}).items():
+            annots = reader.pages[number - 1].get("/Annots")
+            found = len(annots.get_object()) if annots is not None else 0
+            if found < minimum:
+                raise ValueError(f"page {number} should hold at least {minimum} annotations but holds {found}")
     except Exception as exc:
         logger.error("The edited PDF failed its integrity check: %s", exc)
         raise AppError(

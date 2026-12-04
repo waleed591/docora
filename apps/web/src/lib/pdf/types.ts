@@ -1,11 +1,24 @@
 export interface PdfViewport {
   width: number;
   height: number;
+  /** Turns a point in the page's own coordinates (PDF user space) into a point on this viewport. */
+  convertToViewportPoint: (x: number, y: number) => [number, number];
 }
 
 export interface PdfRenderTask {
   promise: Promise<void>;
   cancel: () => void;
+}
+
+export interface PdfTextItem {
+  str?: string;
+  transform?: number[];
+  width?: number;
+  height?: number;
+}
+
+export interface PdfTextContent {
+  items: PdfTextItem[];
 }
 
 export interface PdfPage {
@@ -17,6 +30,7 @@ export interface PdfPage {
     canvas: HTMLCanvasElement;
     viewport: PdfViewport;
   }) => PdfRenderTask;
+  getTextContent: () => Promise<PdfTextContent>;
   cleanup: () => void;
 }
 

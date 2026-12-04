@@ -18,7 +18,7 @@ import { MAX_CROP_SUM, MAX_IMAGE_SIZE, MIN_IMAGE_SIZE, normalizeAngle, setCrop, 
 import type { DrawStyle, ObjectPatch } from "@/lib/editor/objects";
 import { MAX_STROKE, MIN_STROKE } from "@/lib/editor/shapes";
 import { isLatinText, MAX_SIZE, MAX_TEXT_LENGTH, MIN_SIZE, normalizeText } from "@/lib/editor/text-rules";
-import type { BoxObject, Crop, EditObject, ImageObject, ShapeObject, TextAlign, TextObject, Tool } from "@/lib/editor/types";
+import type { BoxObject, Crop, EditObject, ImageObject, MarkupKind, ShapeObject, TextAlign, TextObject, Tool } from "@/lib/editor/types"; import { AnnotationControls, MarkupToolPanel } from "@/components/editor/AnnotationControls"; import { isMarkupTool } from "@/lib/editor/markup";
 import { cn } from "@/lib/cn";
 
 const SWATCHES = ["#000000", "#d11a2a", "#1a56d1", "#14833b", "#c46a00"];
@@ -459,7 +459,7 @@ interface Props {
   onDrawStyle: (patch: Partial<DrawStyle>) => void;
   textBoxCount: number;
   drawingCount: number;
-  imageCount: number;
+ imageCount: number; annotationCount: number; markColors: Record<MarkupKind, string>; onMarkColor: (kind: MarkupKind, color: string) => void;
   pageCount: number;
   disabled: boolean;
   onChange: (patch: ObjectPatch, key: string) => void;
@@ -475,7 +475,7 @@ export function PropertiesPanel({
   onDrawStyle,
   textBoxCount,
   drawingCount,
-  imageCount,
+    imageCount, annotationCount, markColors, onMarkColor,
   pageCount,
   disabled,
   onChange,
@@ -483,7 +483,7 @@ export function PropertiesPanel({
   onDelete,
 }: Props) {
   const drawing = TOOL_NAMES[tool];
-  const total = textBoxCount + drawingCount + imageCount;
+  const total = textBoxCount + drawingCount + imageCount + annotationCount;
 
   return (
     <aside
@@ -496,7 +496,7 @@ export function PropertiesPanel({
         <div className="mt-3 space-y-4">
           {selected.type === "text" ? (
             <TextControls selected={selected} disabled={disabled} onChange={onChange} />
-          ) : selected.type === "image" ? (
+          ) : selected.type === "markup" || selected.type === "note" ? (<AnnotationControls selected={selected} disabled={disabled} onChange={onChange} />) : selected.type === "image" ? (
             <ImageControls key={selected.id} selected={selected} disabled={disabled} onReplace={onReplace} />
           ) : (
             <ShapeControls selected={selected} drawStyle={drawStyle} disabled={disabled} onChange={onChange} />
@@ -534,7 +534,7 @@ export function PropertiesPanel({
         </div>
       ) : (
         <div className="mt-3 space-y-3 text-sm text-muted">
-          {tool === "text" && <p>Click anywhere on a page to add a text box there.</p>}
+          {tool === "text" && <p>Click anywhere on a page to add a text box there.</p>} {isMarkupTool(tool) && <MarkupToolPanel tool={tool} markColors={markColors} disabled={disabled} onMarkColor={onMarkColor} />} {tool === "note" && <p>Click on a page where you want a sticky note, then type the comment in the panel.</p>} {annotationCount > 0 && <p>{annotationCount} annotation{annotationCount === 1 ? "" : "s"} added.</p>}
           {tool === "place" && <p>Click on a page where you want the image or signature. Press Escape to cancel.</p>}
           {tool === "eraser" && <p>Click a mark you added to remove it, or hold the button and sweep across several. This only removes things you added.</p>}
           {tool === "select" && (

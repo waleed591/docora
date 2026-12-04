@@ -9,7 +9,7 @@ import {
   ChevronUp,
   Circle,
   Eraser,
-  FileSignature,
+ FileSignature, Highlighter, StickyNote, Strikethrough, Underline,
   ImagePlus,
   Loader2,
   Maximize,
@@ -62,11 +62,11 @@ import {
   MAX_OBJECTS,
   MAX_TOTAL_POINTS,
   clampPosition,
-  countObjects,
+  countAnnotations, countObjects,
   describeCounts,
   exportable,
   makeShape,
-  newImageObject,
+  newImageObject, newMarkupObject, newNoteObject,
   newTextObject,
   pagesWithObjects,
   pointCount,
@@ -79,8 +79,8 @@ import {
   type ObjectPatch,
   type ShapeDraft,
 } from "@/lib/editor/objects";
-import { isLatinText } from "@/lib/editor/text-rules";
-import type { EditObject, Tool } from "@/lib/editor/types";
+import { isLatinText } from "@/lib/editor/text-rules"; import { MARK_COLORS, MAX_ANNOTATIONS, NOTE_SIZE } from "@/lib/editor/markup";
+import type { EditObject, MarkupKind, Rect4, Tool } from "@/lib/editor/types";
 import { canRedo, canUndo, commit, createHistory, redo, replace, undo, type History } from "@/lib/history";
 
 interface EditorState {
@@ -100,7 +100,7 @@ const TOOLS: Array<{ tool: Tool; label: string; icon: LucideIcon }> = [
   { tool: "arrow", label: "Arrow", icon: ArrowUpRight },
   { tool: "rect", label: "Rectangle", icon: Square },
   { tool: "ellipse", label: "Ellipse", icon: Circle },
-  { tool: "pen", label: "Freehand pen", icon: Pencil },
+   { tool: "pen", label: "Freehand pen", icon: Pencil }, { tool: "highlight", label: "Highlight", icon: Highlighter }, { tool: "underline", label: "Underline", icon: Underline }, { tool: "strikeout", label: "Strikethrough", icon: Strikethrough }, { tool: "note", label: "Sticky note", icon: StickyNote },
   { tool: "eraser", label: "Eraser (removes marks you added)", icon: Eraser },
 ];
 
@@ -155,7 +155,7 @@ export function EditorWorkspace() {
   const [editor, setEditor] = useState<EditorState>(INITIAL);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("select");
-  const [drawStyle, setDrawStyle] = useState<DrawStyle>(DEFAULT_DRAW_STYLE);
+  const [drawStyle, setDrawStyle] = useState<DrawStyle>(DEFAULT_DRAW_STYLE); const [markColors, setMarkColors] = useState<Record<MarkupKind, string>>(MARK_COLORS);
   const [preview, setPreview] = useState<EditObject | null>(null);
   const [assets, setAssets] = useState<Record<string, Asset>>({});
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -194,7 +194,7 @@ export function EditorWorkspace() {
   const selected = objects.find((object) => object.id === selectedId) ?? null;
   const pending = pendingId ? assets[pendingId] : undefined;
   const exportObjects = useMemo(() => toExport(objects), [objects]);
-  const counts = countObjects(exportObjects);
+ const counts = countObjects(exportObjects); const annotationCount = countAnnotations(exportObjects);
   const savedPages = pagesWithObjects(exportObjects);
   const unsupportedText = objects.some((object) => object.type === "text" && !isLatinText(object.text));
   const busy = phase.kind === "processing";
@@ -465,8 +465,40 @@ export function EditorWorkspace() {
     [apply, drawStyle, objects],
   );
 
+    const handleCreateMarkup = useCallback(
+    (page: number, kind: MarkupKind, rects: Rect4[]) => {
+      if (objects.length >= MAX_OBJECTS || countAnnotations(objects) >= MAX_ANNOTATIONS) {
+        setNotice(`You can add up to ${MAX_ANNOTATIONS} annotations.`);
+        return;
+      }
+      const id = newId("mark");
+      apply((list) => [...list, newMarkupObject(id, page, kind, rects, markColors[kind])]);
+      setSelectedId(id);
+      setNotice(null);
+    },
+    [apply, markColors, objects],
+  );
+
+  const handlePlaceNote = useCallback(
+    (page: number, x: number, y: number) => {
+      if (objects.length >= MAX_OBJECTS || countAnnotations(objects) >= MAX_ANNOTATIONS) {
+        setNotice(`You can add up to ${MAX_ANNOTATIONS} annotations.`);
+        return;
+      }
+      const pageSize = sizes[page - 1];
+      const nx = Math.min(Math.max(x - NOTE_SIZE / 2, 0), Math.max(pageSize.width - NOTE_SIZE, 0));
+      const ny = Math.min(Math.max(y - NOTE_SIZE / 2, 0), Math.max(pageSize.height - NOTE_SIZE, 0));
+      const id = newId("note");
+      apply((list) => [...list, newNoteObject(id, page, nx, ny)]);
+      setSelectedId(id);
+      setTool("select");
+      setNotice(null);
+      focusTextField();
+    },
+    [apply, objects, sizes],
+  );
   const handleCommit = useCallback(
-    (updated: EditObject) => apply((list) => list.map((object) => (object.id === updated.id ? updated : object))),
+    (updated: EditObject) => apply((list) => (list.some((object) => object === updated) ? list : list.map((object) => (object.id === updated.id ? updated : object)))),
     [apply],
   );
 
@@ -474,7 +506,7 @@ export function EditorWorkspace() {
     (id: string, dx: number, dy: number) => {
       const object = objects.find((entry) => entry.id === id);
       if (!object) return;
-      const moved = translateObject(object, dx, dy, sizes[object.page - 1]);
+      const moved = translateObject(object, dx, dy, sizes[object.page - 1]); if (moved === object) return;
       apply((list) => list.map((entry) => (entry.id === id ? moved : entry)), `move:${id}`);
     },
     [apply, objects, sizes],
@@ -652,7 +684,7 @@ export function EditorWorkspace() {
           </button>
           <ResultCard
             title="Your edited PDF is ready"
-            message={`${describeCounts(counts)} added on ${savedPages.length} page${savedPages.length === 1 ? "" : "s"}. It passed its integrity check.`}
+            message={`${describeCounts({ ...counts, annotations: annotationCount })} added on ${savedPages.length} page${savedPages.length === 1 ? "" : "s"}. It passed its integrity check.`}
             downloadHref={`${API_URL}${phase.job.download_url}`}
             downloadLabel={`Download ${phase.job.result_name ?? "edited.pdf"}`}
             resetLabel="Edit another PDF"
@@ -826,7 +858,7 @@ export function EditorWorkspace() {
                         drawStyle={drawStyle}
                         disabled={busy}
                         onAdd={handleAdd}
-                        onPlace={handlePlace}
+                        onPlace={handlePlace} markColors={markColors} onCreateMarkup={handleCreateMarkup} onPlaceNote={handlePlaceNote}
                         onCreate={handleCreate}
                         onSelect={setSelectedId}
                         onPreview={setPreview}
@@ -848,7 +880,7 @@ export function EditorWorkspace() {
                 onDrawStyle={(patch) => setDrawStyle((style) => ({ ...style, ...patch }))}
                 textBoxCount={counts.text}
                 drawingCount={counts.drawings}
-                imageCount={counts.images}
+                imageCount={counts.images} annotationCount={annotationCount} markColors={markColors} onMarkColor={(kind, color) => setMarkColors((previous) => ({ ...previous, [kind]: color }))}
                 pageCount={savedPages.length}
                 disabled={busy}
                 onChange={changeSelected}

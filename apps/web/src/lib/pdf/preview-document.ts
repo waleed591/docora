@@ -1,5 +1,5 @@
 import { loadPdfJs, PDFJS_BASE } from "@/lib/pdf/loader";
-import type { PdfDocument, PdfLoadingTask } from "@/lib/pdf/types";
+import type { PdfDocument, PdfLoadingTask } from "@/lib/pdf/types"; import { TEXT_ASCENT, TEXT_DESCENT, type TextBox } from "@/lib/editor/markup";
 
 export type Rotation = 0 | 90 | 180 | 270;
 
@@ -122,6 +122,36 @@ export class PreviewDocument {
     try {
       const viewport = page.getViewport({ scale: 1, rotation: page.rotate % 360 });
       return { width: viewport.width, height: viewport.height };
+    } finally {
+      page.cleanup();
+    }
+  }
+    /**
+   * The text on a page as boxes in PDF points from the top-left of the page as displayed. Used to snap highlights to
+   * lines of text. Pages that are turned give no boxes, and neither does text that isn't set horizontally.
+   */
+  async textBoxes(pageNumber: number): Promise<TextBox[]> {
+    const maxBoxes = 20_000;
+    const page = await this.pdf.getPage(pageNumber);
+    try {
+      if (page.rotate % 360 !== 0) return [];
+      const viewport = page.getViewport({ scale: 1, rotation: 0 });
+      const content = await page.getTextContent();
+      const boxes: TextBox[] = [];
+      for (const item of content.items) {
+        const transform = item.transform;
+        if (!item.str || item.str.trim() === "" || !transform || transform.length < 6) continue;
+        const [a, b, , d, e, f] = transform;
+        const width = item.width ?? 0;
+        if (width <= 0 || a <= 0 || Math.abs(b) > 0.05 * Math.abs(a)) continue;
+        const height = Math.abs(d) || item.height || 0;
+        if (height <= 0) continue;
+        const [x0, y0] = viewport.convertToViewportPoint(e, f + TEXT_ASCENT * height);
+        const [x1, y1] = viewport.convertToViewportPoint(e + width, f - TEXT_DESCENT * height);
+        boxes.push({ x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) });
+        if (boxes.length >= maxBoxes) break;
+      }
+      return boxes;
     } finally {
       page.cleanup();
     }

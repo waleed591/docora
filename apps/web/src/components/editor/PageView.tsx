@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnnotationHits, AnnotationVisuals, type AnnotationHandlers } from "@/components/editor/AnnotationGraphics";
 import {
   ImageGraphic,
   ImageHit,
@@ -12,12 +13,25 @@ import {
 import type { Asset } from "@/lib/editor/assets";
 import { measureBaselineShift } from "@/lib/editor/baseline";
 import { angleFromPointer, resizeImage, type ImageHandle } from "@/lib/editor/images";
-import { isMeaningfulDraft, makeShape, translateObject, type DrawStyle, type ShapeDraft } from "@/lib/editor/objects";
+import { MAX_MARKUP_RECTS, isMarkupTool, isMeaningfulRect, normalizeRect, snapRects, type TextBox } from "@/lib/editor/markup";
+import { isAnnotation, isMeaningfulDraft, makeShape, translateObject, type DrawStyle, type ShapeDraft } from "@/lib/editor/objects";
 import { clampPoint, constrainEnd, moveHandle, type HandleId } from "@/lib/editor/shapes";
 import { underlineBars } from "@/lib/editor/text-layout";
 import { measureLine } from "@/lib/editor/text-metrics";
 import { EDITOR_FONT, LINE_HEIGHT } from "@/lib/editor/text-rules";
-import type { DrawnObject, EditObject, ImageObject, PageSize, Point, ShapeObject, TextObject, Tool } from "@/lib/editor/types";
+import type {
+  AnnotationObject,
+  DrawnObject,
+  EditObject,
+  ImageObject,
+  MarkupKind,
+  PageSize,
+  Point,
+  Rect4,
+  ShapeObject,
+  TextObject,
+  Tool,
+} from "@/lib/editor/types";
 import type { PreviewDocument, RenderJob } from "@/lib/pdf/preview-document";
 import { cn } from "@/lib/cn";
 
@@ -61,6 +75,12 @@ interface DrawState {
   points: Point[];
 }
 
+interface MarkState {
+  pointerId: number;
+  kind: MarkupKind;
+  start: Point;
+}
+
 function describeObject(object: DrawnObject, page: number, assets: Readonly<Record<string, Asset>>): string {
   switch (object.type) {
     case "image":
@@ -91,9 +111,13 @@ interface Props {
   selectedId: string | null;
   tool: Tool;
   drawStyle: DrawStyle;
+  /** The colour for the next highlight, underline or strikethrough. */
+  markColors: Record<MarkupKind, string>;
   disabled: boolean;
   onAdd: (page: number, x: number, y: number) => void;
   onPlace: (page: number, x: number, y: number) => void;
+  onPlaceNote: (page: number, x: number, y: number) => void;
+  onCreateMarkup: (page: number, kind: MarkupKind, rects: Rect4[]) => void;
   onCreate: (draft: ShapeDraft) => void;
   onSelect: (id: string | null) => void;
   /** While dragging, the object as it would look. Null when the drag ends. */
@@ -117,9 +141,12 @@ export function PageView({
   selectedId,
   tool,
   drawStyle,
+  markColors,
   disabled,
   onAdd,
   onPlace,
+  onPlaceNote,
+  onCreateMarkup,
   onCreate,
   onSelect,
   onPreview,
@@ -135,20 +162,26 @@ export function PageView({
   const handleRef = useRef<HandleDrag | null>(null);
   const imageHandleRef = useRef<ImageDrag | null>(null);
   const drawRef = useRef<DrawState | null>(null);
+  const markRef = useRef<MarkState | null>(null);
   const sweepRef = useRef(false);
   const firstDraw = useRef(true);
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<ShapeDraft | null>(null);
+  const [markDraft, setMarkDraft] = useState<Rect4 | null>(null);
+  const [textBoxes, setTextBoxes] = useState<TextBox[] | null>(null);
   const shift = useMemo(() => measureBaselineShift(), []);
 
   const density = Math.min(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1, 2);
   const target = Math.round(Math.min(Math.max(size.width, size.height) * scale * density, MAX_CANVAS_SIDE));
 
+  const marking = isMarkupTool(tool);
   const isDrawing = DRAW_KIND[tool] !== undefined;
   const textInteractive = !disabled && (tool === "select" || tool === "text" || tool === "eraser");
   const shapeInteractive = !disabled && (tool === "select" || tool === "eraser");
+  const annotationInteractive = !disabled && (tool === "select" || tool === "eraser");
 
-  const drawn = objects.filter((object): object is DrawnObject => object.type !== "text");
+  const annotations = objects.filter(isAnnotation) as AnnotationObject[];
+  const drawn = objects.filter((object): object is DrawnObject => object.type !== "text" && !isAnnotation(object));
   const texts = objects.filter((object): object is TextObject => object.type === "text");
   const selectedObject = drawn.find((object) => object.id === selectedId) ?? null;
   const selectedShape: ShapeObject | null = selectedObject && selectedObject.type !== "image" ? selectedObject : null;
@@ -178,6 +211,24 @@ export function PageView({
       job?.cancel();
     };
   }, [doc, pageNumber, target]);
+
+  // The lines of text on this page are read once, the first time a markup tool is chosen, so markup can snap to them.
+  useEffect(() => {
+    if (!marking || textBoxes !== null) return;
+    let cancelled = false;
+    doc
+      .textBoxes(pageNumber)
+      .then((boxes) => {
+        if (!cancelled) setTextBoxes(boxes);
+      })
+      .catch((error: unknown) => {
+        console.warn("Could not read the text of page", pageNumber, error);
+        if (!cancelled) setTextBoxes([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [marking, textBoxes, doc, pageNumber]);
 
   // Releasing the button anywhere ends an eraser sweep.
   useEffect(() => {
@@ -213,6 +264,7 @@ export function PageView({
     }
     event.currentTarget.focus();
     onSelect(object.id);
+    if (object.type === "markup") return; // a highlight, underline or strikethrough stays where it was made
     moveRef.current = { object, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, moved: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -269,7 +321,7 @@ export function PageView({
         onDelete(object.id);
         break;
       case "Enter":
-        if (object.type === "text") {
+        if (object.type === "text" || object.type === "note") {
           event.preventDefault();
           onEditText();
         }
@@ -294,8 +346,8 @@ export function PageView({
     const drag = handleRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const point = pointFrom(event);
-    const target = drag.object;
-    if (point && target.type !== "freehand") onPreview(moveHandle(target, drag.handle, point[0], point[1], size));
+    const subject = drag.object;
+    if (point && subject.type !== "freehand") onPreview(moveHandle(subject, drag.handle, point[0], point[1], size));
   }
 
   function endHandle(event: React.PointerEvent<SVGElement>, commit: boolean) {
@@ -303,8 +355,8 @@ export function PageView({
     if (!drag || drag.pointerId !== event.pointerId) return;
     handleRef.current = null;
     const point = pointFrom(event);
-    const target = drag.object;
-    if (commit && point && target.type !== "freehand") onCommit(moveHandle(target, drag.handle, point[0], point[1], size));
+    const subject = drag.object;
+    if (commit && point && subject.type !== "freehand") onCommit(moveHandle(subject, drag.handle, point[0], point[1], size));
     onPreview(null);
   }
 
@@ -342,7 +394,7 @@ export function PageView({
     onPreview(null);
   }
 
-  /* ---------- adding text, placing images and drawing ---------- */
+  /* ---------- adding text and notes, placing images, marking up and drawing ---------- */
 
   function endFor(state: DrawState, point: Point, shiftKey: boolean): Point {
     if (!shiftKey || state.kind === "freehand") return point;
@@ -374,6 +426,17 @@ export function PageView({
       onPlace(pageNumber, point[0], point[1]);
       return;
     }
+    if (tool === "note") {
+      onPlaceNote(pageNumber, point[0], point[1]);
+      return;
+    }
+    if (isMarkupTool(tool)) {
+      markRef.current = { pointerId: event.pointerId, kind: tool, start: point };
+      setMarkDraft([point[0], point[1], point[0], point[1]]);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      return;
+    }
     const kind = DRAW_KIND[tool];
     if (kind) {
       const state: DrawState = { pointerId: event.pointerId, kind, start: point, points: [point] };
@@ -387,6 +450,12 @@ export function PageView({
   }
 
   function handleBackgroundPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    const mark = markRef.current;
+    if (mark && mark.pointerId === event.pointerId) {
+      const point = pointFrom(event);
+      if (point) setMarkDraft(normalizeRect(mark.start[0], mark.start[1], point[0], point[1]));
+      return;
+    }
     const state = drawRef.current;
     if (!state || state.pointerId !== event.pointerId) return;
     const point = pointFrom(event);
@@ -401,6 +470,19 @@ export function PageView({
   }
 
   function handleBackgroundPointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    const mark = markRef.current;
+    if (mark && mark.pointerId === event.pointerId) {
+      markRef.current = null;
+      setMarkDraft(null);
+      const point = pointFrom(event) ?? mark.start;
+      const rect = normalizeRect(mark.start[0], mark.start[1], point[0], point[1]);
+      if (isMeaningfulRect(rect)) {
+        // Over text the markup follows its lines. Over anything else it marks exactly the box that was dragged.
+        const snapped = textBoxes ? snapRects(textBoxes, rect) : [];
+        onCreateMarkup(pageNumber, mark.kind, (snapped.length > 0 ? snapped : [rect]).slice(0, MAX_MARKUP_RECTS));
+      }
+      return;
+    }
     const state = drawRef.current;
     if (!state || state.pointerId !== event.pointerId) return;
     drawRef.current = null;
@@ -415,26 +497,57 @@ export function PageView({
   }
 
   function handleBackgroundPointerCancel(event: React.PointerEvent<HTMLDivElement>) {
-    if (drawRef.current?.pointerId !== event.pointerId) return;
-    drawRef.current = null;
-    setDraft(null);
+    if (markRef.current?.pointerId === event.pointerId) {
+      markRef.current = null;
+      setMarkDraft(null);
+    }
+    if (drawRef.current?.pointerId === event.pointerId) {
+      drawRef.current = null;
+      setDraft(null);
+    }
   }
 
   const cursor =
     tool === "text"
       ? "cursor-text"
-      : isDrawing || tool === "place"
+      : isDrawing || tool === "place" || tool === "note" || marking
         ? "cursor-crosshair"
         : tool === "eraser"
           ? "cursor-pointer"
           : "cursor-default";
+
+  const annotationHandlers: AnnotationHandlers = {
+    down: (event, object) => startMove(event, object),
+    move: continueMove,
+    up: endMove,
+    enter: (event, object) => sweepOver(event, object),
+    key: (event, object) => handleObjectKeyDown(event, object),
+    focus: (object) => onSelect(object.id),
+  };
+
+  // While erasing, annotations are picked first, so a highlight over text can be erased without erasing the text.
+  const hitsOnTop = tool === "eraser";
+  const annotationHits = (
+    <AnnotationHits
+      objects={annotations}
+      size={size}
+      scale={scale}
+      pageNumber={pageNumber}
+      interactive={annotationInteractive}
+      handlers={annotationHandlers}
+    />
+  );
 
   return (
     <div
       ref={pageRef}
       data-page={pageNumber}
       className={cn("relative bg-white shadow-md", cursor)}
-      style={{ width: size.width * scale, height: size.height * scale, touchAction: isDrawing || tool === "place" ? "none" : undefined }}
+      style={{
+        width: size.width * scale,
+        height: size.height * scale,
+        touchAction: isDrawing || tool === "place" || tool === "note" || marking ? "none" : undefined,
+      }}
       onPointerDown={handleBackgroundPointerDown}
       onPointerMove={handleBackgroundPointerMove}
       onPointerUp={handleBackgroundPointerUp}
@@ -446,6 +559,8 @@ export function PageView({
           This page couldn&apos;t be drawn.
         </p>
       )}
+
+      {!hitsOnTop && annotationHits}
 
       <svg
         className="absolute left-0 top-0 overflow-hidden"
@@ -560,6 +675,10 @@ export function PageView({
           );
         })}
       </div>
+
+      {/* Annotations are drawn above everything else, as they are in the saved PDF. */}
+      <AnnotationVisuals objects={annotations} size={size} scale={scale} selectedId={selectedId} draft={markDraft} />
+      {hitsOnTop && annotationHits}
 
       {(selectedShape || selectedImage) && tool === "select" && (
         <svg

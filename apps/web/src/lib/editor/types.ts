@@ -7,9 +7,25 @@ export type Point = [number, number];
 export type TextAlign = "left" | "center" | "right";
 /** Left, top, right and bottom, each a fraction of the image (0 to 0.9). */
 export type Crop = [number, number, number, number];
+/** A rectangle as x0, y0, x1, y1, in PDF points from the top-left of the page as displayed. */
+export type Rect4 = [number, number, number, number];
+export type MarkupKind = "highlight" | "underline" | "strikeout";
 
 /** "place" means an image or signature is waiting to be put on a page with a click. */
-export type Tool = "select" | "text" | "line" | "arrow" | "rect" | "ellipse" | "pen" | "eraser" | "place";
+export type Tool =
+  | "select"
+  | "text"
+  | "line"
+  | "arrow"
+  | "rect"
+  | "ellipse"
+  | "pen"
+  | "eraser"
+  | "place"
+  | "highlight"
+  | "underline"
+  | "strikeout"
+  | "note";
 
 interface Base {
   id: string;
@@ -76,7 +92,27 @@ export interface ImageObject extends Base {
   keepRatio: boolean;
 }
 
+/** A highlight, underline or strikethrough over one or more rectangles. Saved as a real PDF annotation. */
+export interface MarkupObject extends Base {
+  type: "markup";
+  kind: MarkupKind;
+  rects: Rect4[];
+  color: string;
+  comment: string;
+}
+
+/** A sticky note whose icon has its top-left corner at (x, y). Saved as a real PDF annotation. */
+export interface NoteObject extends Base {
+  type: "note";
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+}
+
 export type ShapeObject = LineObject | BoxObject | FreehandObject;
-/** Everything that is not text: shapes and images, stacked in the order they were made. */
+/** Everything that is drawn onto the page itself: shapes and images, stacked in the order they were made. */
 export type DrawnObject = ShapeObject | ImageObject;
-export type EditObject = TextObject | DrawnObject;
+/** Everything that is saved as a real PDF annotation. */
+export type AnnotationObject = MarkupObject | NoteObject;
+export type EditObject = TextObject | DrawnObject | AnnotationObject;
