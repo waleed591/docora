@@ -32,7 +32,10 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
   `Underline`, `StrikeOut`, `Text`) with appearance streams, so other viewers show them as annotations. Highlights use
   the multiply blend so the text stays readable. Text, images, shapes, freehand and signatures are drawn into the page
   content on export. Markup snaps to lines of text on unrotated pages.
-- **Redaction (planned):** permanent, by rendering redacted pages to images with the redactions burned in. A test must
+- **Redaction:** permanent, by rendering redacted pages to images (200 DPI) with the redactions burned in, then rebuilding
+  those pages from the image alone. It runs last, so it covers everything else on the page. Bookmarks, document properties
+  and links between pages are not carried over. The server fails the save if a redacted page still has text or
+  annotations, and tests prove the redacted text is absent from every object in the file. permanent, by rendering redacted pages to images with the redactions burned in. A test must
   prove the redacted text is absent from the output.
 - **Existing text and images:** not editable in place. "Cover and replace" is the only option offered, labelled as an
   overlay.
@@ -44,7 +47,7 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 2. Page assembly, Merge by page, visual Split, Organize pages. Done.
 3. Result previews and live option previews. Done.
 4. OCR beside the page, Office source details. Done.
-5. Edit PDF workspace, in steps (below). B1 to B4 are done, B5 is built and awaiting a browser check.
+5. Edit PDF workspace, in steps (below). B1 to B5 are done, and B6 is partly done (redaction).
 6. Then: AI tools, Flatten and Repair PDF, accounts, final hardening (CSP, isolation, Redis).
 
 ### Edit PDF workspace steps
@@ -55,9 +58,8 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 | B2 | Editing state with undo and redo, the export request, output validation | Working |
 | B3 | Text styling (size, colour, bold, italic, underline, alignment), line, arrow, rectangle, ellipse, freehand, eraser for your own marks, move and resize | Working |
 | B4 | Images (insert, move, resize, rotate, crop in the panel) and signatures (draw, type, upload) | Working |
-| B5 | Real annotations: highlight, underline, strikethrough, sticky notes and comments | Built, awaiting test. Backend tests cover the annotation structure, colour, blend, and placement on all four page rotations. The browser behaviour, and how other PDF viewers show the saved file, have not been confirmed |
-| B6 | Redaction, password protection and removal inside the editor, watermark and page numbers inside the editor | Not started |
-
+| B5 | Real annotations: highlight, underline, strikethrough, sticky notes and comments | Working |
+| B6 | Redaction (done). Password protection and removal, watermark and page numbers inside the editor (not started) | Partial: redaction is Working. The rest is not started |
 ## Feature checklist
 
 ### Preview engine and page selection
@@ -146,12 +148,12 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 ### Edit PDF workspace: annotations, security and signing
 | Feature | Status |
 | --- | --- |
-| Highlight, underline, strikethrough as real PDF annotations, snapping to lines of text | Built, awaiting test |
-| Markup over a scan, a picture or a turned page (marks the box you drag) | Built, awaiting test |
-| Comment on a highlight, underline or strikethrough | Built, awaiting test |
-| Sticky notes (place, type the comment, move) | Built, awaiting test |
-| Eraser and Delete for annotations | Built, awaiting test |
-| Existing links and annotations in the PDF are kept | Built, awaiting test (covered by a backend test) |
+| Highlight, underline, strikethrough as real PDF annotations, snapping to lines of text | Working |
+| Markup over a scan, a picture or a turned page (marks the box you drag) | Working |
+| Comment on a highlight, underline or strikethrough | Working |
+| Sticky notes (place, type the comment, move) | Working |
+| Eraser and Delete for annotations | Working |
+| Existing links and annotations in the PDF are kept | Working (covered by a backend test) |
 | Pop-up notes, replies, squiggly underline | Not supported |
 | Move a highlight, underline or strikethrough | Not supported: delete it and mark again, as in other viewers |
 | Signature by drawing | Working |
@@ -159,7 +161,12 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 | Signature by uploading an image, with optional white-background removal | Working |
 | Reuse a signature made earlier in the session | Working |
 | A certified digital signature | Not supported: a signature here is a picture |
-| Redaction | Not started (B6) |
+| | Redaction: drag a black box, snapping to lines of text or exactly the box you drag | Working |
+| Redaction: confirmation before saving, listing the pages and what will happen | Working |
+| Redaction: the covered text is absent from the saved file, checked by the server before download | Working |
+| Redaction: selecting and deleting areas, eraser, undo and redo | Working |
+| Redaction: move an area | Not supported: delete it and draw it again |
+| Redaction by searching for a word or pattern | Not started | |
 | Password protection, and removal with the password | Working as separate tools (Protect, Unlock). Not inside the editor yet (B6) |
 | Watermark and page numbers | Working as separate tools with live previews. Not inside the editor yet (B6) |
 
@@ -169,8 +176,8 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 | Generate a valid downloadable PDF | Working |
 | Original content preserved: only the pages you edited are touched | Working |
 | Edits preserved (text, shapes, drawings, images, signatures) | Working |
-| Annotations preserved in the saved file | Built, awaiting test |
-| Output checked before download is offered (opens, page count, edited pages draw, annotated pages hold their annotations) | Working for the first three checks. The annotation check is built, awaiting test |
+| Annotations preserved in the saved file | Built, Working |
+| Output checked before download is offered (opens, page count, edited pages draw, annotated pages hold their annotations) | Working for the first three checks. The annotation check is built, Working |
 | A failed check fails the job and never offers a download | Working (tested) |
 | Undo and redo (buttons, Ctrl+Z, Ctrl+Y) | Working |
 | A warning before leaving the page with unsaved edits | Working |

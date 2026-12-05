@@ -236,6 +236,7 @@ and colours are `#rrggbb`. Each object has `type` and `page`, plus:
 | `image` | `x`, `y`, `w`, `h` (the image's box before it is turned; `w` and `h` at least 1), `rotation` (degrees clockwise about the centre, -360 to 360), `file_id` (an image already uploaded with `POST /api/uploads`), `crop` (`[left, top, right, bottom]`, each a fraction from 0 to 0.9, with at most 0.9 removed along either direction) |
 | `highlight`, `underline`, `strikeout` | `color`, `rects` (1 to 100 rectangles as `[x0, y0, x1, y1]` in points from the top-left of the page as displayed, each at least 0.5 points wide and tall), `comment` (optional, up to 2,000 characters). Saved as a real PDF annotation with `QuadPoints`, so other viewers show it as a highlight, underline or strikethrough. A highlight blends with the text beneath it (multiply) |
 | `note` | `x`, `y` (top-left of the 20 point icon), `text` (up to 2,000 characters; a note with nothing written is left out), `color`. Saved as a real PDF sticky note (`Text` annotation) |
+| `redact` | `rects` (1 to 100 rectangles as `[x0, y0, x1, y1]` in points from the top-left of the page as displayed, each at least 0.5 points wide and tall). **Permanent.** Every page with a redaction is drawn at 200 DPI, the areas are painted solid black, and the page is rebuilt from that picture alone, so the covered text, vector content and annotations of that page are not in the new file |
 
 An image (including a signature, which is just an image) is placed by first uploading it (PNG, JPG or WebP) through the
 normal upload route and then naming its `file_id`. At most 50 images may be placed in one request, made from at most 20
@@ -249,6 +250,14 @@ Highlights, underlines, strikethroughs and notes are then added as real PDF anno
 they show correctly on turned pages and a note's icon stays upright. They are added to the page's own annotation list,
 so links and annotations already in the PDF are kept. At most 200 annotations can be added at once
 (`400 too_many_annotations`).
+
+**Redaction.** It runs after every other edit, so it also covers text, drawings, images and annotations you added on the same
+page. A redacted page becomes a picture: none of its text stays selectable, including text outside the black boxes, and
+annotations and links on it are removed (annotations you added on that page are flattened into the picture). The rebuilt
+file does not carry over bookmarks, document properties or links between pages, because these can hold text from a
+redacted page. Your original upload is not changed. At most 50 pages and 1,000 areas can be redacted per request
+(`400 too_many_redactions`). Before the result is offered, the server checks that each redacted page has no extractable
+text and no annotations, and fails the job with `export_invalid` if one does.
 
 Text can only use characters from the built-in PDF fonts (Latin letters, numbers and common symbols, plus a new line),
 otherwise `400 unsupported_characters`. A comment on a highlight or note may use any characters. Too many points

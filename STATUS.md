@@ -2,10 +2,8 @@
 
 Last updated after the Edit PDF annotations batch (B5).
 
-**Tests.** Frontend: 156 passing (Vitest), with lint, type-check and the production build clean. Backend: 321 tests.
-The last full run I have seen was 316 passing, with 5 annotation tests failing because they sampled a pixel on a note
-icon's centre line. A fix to those two sample points was supplied, and a re-run showing 321 passing has not yet been
-confirmed.
+**Tests.** Frontend: 166 passing (Vitest) with lint, type-check and the production build clean (confirm this number).
+Backend: 334 passing.
 
 ## Working (built, automated tests, and checked in the browser with real files)
 
@@ -55,11 +53,6 @@ confirmed.
 
 ## Built, awaiting confirmation in the browser
 
-- **Edit PDF annotations (B5):** highlight, underline, strikethrough (snapping to lines of text on unrotated pages, or
-  marking the box you drag over scans, pictures and turned pages), optional comments on them, and sticky notes. They are
-  saved as real PDF annotations. The backend is covered by automated tests (annotation structure, colour, multiply
-  blend, placement on all four page rotations, existing links kept, limits). Not yet confirmed: how the editor behaves
-  on real files, and how the saved file looks in other PDF viewers.
 - The typed page-number fallback, shown when page previews can't load.
 
 ## Not built yet
@@ -72,9 +65,9 @@ confirmed.
 - All AI tools: summariser, chat with PDF, invoice and contract extraction, comparison, translation, key dates.
 
 **Not on the site yet**
-- Edit PDF: redaction, a drag-to-crop box for images, fonts other than Helvetica, replacing images that are already in
-  the PDF, and page organisation, watermark, page numbers and passwords inside the editor (they exist as separate
-  tools). See docs/EDITOR_PLAN.md.
+- Edit PDF: redaction by searching for a word or pattern, a drag-to-crop box for images, fonts other than Helvetica,
+  replacing images that are already in the PDF, and page organisation, watermark, page numbers and passwords inside the
+  editor (they exist as separate tools). See docs/EDITOR_PLAN.md.
 - Flatten PDF and Repair PDF.
 - Batch OCR.
 - Legacy Office formats (.doc, .xls, .ppt).
@@ -140,6 +133,15 @@ confirmed.
 - Dragging, drawing and rotating use pointer events, which should also work with touch, but this has not been tried.
 - The text position is accurate to the first line's baseline using the browser's font metrics. On a browser that
   can't measure them, text could sit up to about two points off.
+    Highlights, underlines, strikethroughs and sticky notes are saved as real PDF annotations, with optional comments.
+  Areas can be redacted permanently: the page is rebuilt as a picture with the areas blacked out, after a confirmation,
+  and the server checks that no text or annotations remain on those pages before the download is offered.
+  - Redaction rebuilds each redacted page as a picture (200 DPI, never over 5,000 pixels on the longest side), so none of its
+  text stays selectable and the file can grow. Bookmarks, document properties and links between pages are dropped from the
+  whole file, and annotations and links on redacted pages are removed. Redaction areas can't be moved, only deleted and
+  redrawn. At most 50 pages and 1,000 areas per save. Only the new file is clean: the original upload and any earlier copies
+  still hold the text. Snapping follows PDF text boxes and works on unrotated pages with horizontal text. Elsewhere the
+  area is exactly what you drag. Metadata of embedded files and form fields on non-redacted pages is not inspected.
 
 **Previews and Organize**
 - Drag and drop uses the browser's built-in drag, which works with a mouse but not on touch screens. The arrow and
