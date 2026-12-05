@@ -22,6 +22,7 @@ from app.engines.edit_pdf import (
     normalize_text,
     validate_output,
 )
+from app.engines.redact import redact_in_place, validate_redactions
 from app.jobs.manager import JobManager
 from app.schemas import JobInfo, job_to_info
 from app.storage.local import LocalStorage, StoredFile
@@ -32,6 +33,8 @@ MAX_TOTAL_POINTS = 50_000
 MAX_IMAGE_OBJECTS = 50
 MAX_IMAGE_FILES = 20
 MAX_ANNOTATIONS = 200
+MAX_REDACT_PAGES = 50
+MAX_REDACT_RECTS = 1000
 MAX_CROP = 0.9
 
 PageNo = Annotated[int, Field(ge=1, le=100000)]
@@ -39,6 +42,13 @@ Coord = Annotated[float, Field(ge=-1000, le=100000)]  # points from the left or 
 Colour = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 Stroke = Annotated[float, Field(ge=0.5, le=40)]
 Extent = Annotated[float, Field(ge=0.5, le=100000)]
+
+
+def _check_rects(rects: list[tuple[float, float, float, float]]) -> list[tuple[float, float, float, float]]:
+    for x0, y0, x1, y1 in rects:
+        if x1 - x0 < 0.5 or y1 - y0 < 0.5:
+            raise ValueError("each rectangle must be at least 0.5 points wide and tall, with x1 > x0 and y1 > y0")
+    return rects
 
 
 class TextIn(BaseModel):
@@ -117,10 +127,7 @@ class MarkupIn(BaseModel):
     @field_validator("rects")
     @classmethod
     def rects_have_area(cls, rects: list[tuple[float, float, float, float]]) -> list[tuple[float, float, float, float]]:
-        for x0, y0, x1, y1 in rects:
-            if x1 - x0 < 0.5 or y1 - y0 < 0.5:
-                raise ValueError("each rectangle must be at least 0.5 points wide and tall, with x1 > x0 and y1 > y0")
-        return rects
+        return _check_rects(rects)
 
 
 class NoteIn(BaseModel):
@@ -132,7 +139,20 @@ class NoteIn(BaseModel):
     color: Colour
 
 
-EditObjectIn = Annotated[Union[TextIn, LineIn, BoxIn, FreehandIn, ImageIn, MarkupIn, NoteIn], Field(discriminator="type")]
+class RedactIn(BaseModel):
+    type: Literal["redact"]
+    page: PageNo
+    rects: list[tuple[Coord, Coord, Coord, Coord]] = Field(min_length=1, max_length=100)  # x0, y0, x1, y1
+
+    @field_validator("rects")
+    @classmethod
+    def rects_have_area(cls, rects: list[tuple[float, float, float, float]]) -> list[tuple[float, float, float, float]]:
+        return _check_rects(rects)
+
+
+EditObjectIn = Annotated[
+    Union[TextIn, LineIn, BoxIn, FreehandIn, ImageIn, MarkupIn, NoteIn, RedactIn], Field(discriminator="type")
+]
 
 
 class EditRequest(BaseModel):
@@ -163,6 +183,7 @@ def edit_pdf_route(
             raise AppError("wrong_file_type", f"\u201c{stored.name}\u201d is not a JPG, PNG or WebP image.", 400)
 
     objects: list[EditObject] = []
+    redactions: dict[int, list[tuple[float, float, float, float]]] = {}
     points = 0
     for item in body.objects:
         if item.page > total:
@@ -214,6 +235,8 @@ def edit_pdf_route(
             if not note.strip():
                 continue  # a note with nothing written in it adds nothing
             objects.append(NoteObject(page=item.page, x=item.x, y=item.y, text=note, color=hex_to_rgb(item.color)))
+        elif isinstance(item, RedactIn):
+            redactions.setdefault(item.page, []).extend((r[0], r[1], r[2], r[3]) for r in item.rects)
         else:
             points += len(item.points)
             objects.append(
@@ -226,25 +249,38 @@ def edit_pdf_route(
     annotations = [obj for obj in objects if isinstance(obj, (MarkupObject, NoteObject))]
     if len(annotations) > MAX_ANNOTATIONS:
         raise AppError("too_many_annotations", f"You can add up to {MAX_ANNOTATIONS} annotations at a time.", 400)
+    if len(redactions) > MAX_REDACT_PAGES or sum(len(rects) for rects in redactions.values()) > MAX_REDACT_RECTS:
+        raise AppError(
+            "too_many_redactions",
+            f"You can redact up to {MAX_REDACT_PAGES} pages and {MAX_REDACT_RECTS} areas at a time.",
+            400,
+        )
     if points > MAX_TOTAL_POINTS:
         raise AppError(
             "too_many_points",
             "The drawings are too detailed to save. Remove some strokes or draw them more simply.",
             400,
         )
-    if not objects:
-        raise AppError("nothing_to_save", "Add some text, drawings, images or annotations before saving.", 400)
+    if not objects and not redactions:
+        raise AppError("nothing_to_save", "Add some text, drawings, images, annotations or redactions before saving.", 400)
 
     input_path = storage.data_path("uploads", source.id)
     out_name = f"{Path(source.name).stem or 'document'}-edited.pdf"
+    # A redacted page becomes a picture, so annotations on it stop being annotations. Only the others are counted.
+    surviving = [obj for obj in annotations if obj.page not in redactions]
 
     def work() -> StoredFile:
         out_id = storage.new_id()
         out_path = storage.data_path("results", out_id)
         try:
-            minimums = min_annotation_counts(input_path, annotations) if annotations else None
+            minimums = min_annotation_counts(input_path, surviving) if surviving else None
             edited = apply_edits(input_path, out_path, objects)
+            if redactions:
+                redact_in_place(out_path, redactions)  # last, so it also covers everything added on those pages
+                edited = sorted(set(edited) | set(redactions))
             validate_output(out_path, total, edited, minimums)
+            if redactions:
+                validate_redactions(out_path, sorted(redactions))
         except Exception:
             out_path.unlink(missing_ok=True)
             raise
