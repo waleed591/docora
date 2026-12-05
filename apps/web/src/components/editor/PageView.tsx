@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnnotationHits, AnnotationVisuals, type AnnotationHandlers } from "@/components/editor/AnnotationGraphics";
+import { RedactionHits, RedactionVisuals, type RedactionHandlers } from "@/components/editor/RedactionGraphics";
 import {
   ImageGraphic,
   ImageHit,
@@ -28,6 +29,7 @@ import type {
   PageSize,
   Point,
   Rect4,
+  RedactObject,
   ShapeObject,
   TextObject,
   Tool,
@@ -77,8 +79,13 @@ interface DrawState {
 
 interface MarkState {
   pointerId: number;
-  kind: MarkupKind;
+  kind: MarkupKind | "redact";
   start: Point;
+}
+
+interface MarkDraft {
+  rect: Rect4;
+  redact: boolean;
 }
 
 function describeObject(object: DrawnObject, page: number, assets: Readonly<Record<string, Asset>>): string {
@@ -111,11 +118,14 @@ interface Props {
   selectedId: string | null;
   tool: Tool;
   drawStyle: DrawStyle;
+  /** Whether a new redaction follows the lines of text under it. */
+  redactSnap: boolean;
   disabled: boolean;
   onAdd: (page: number, x: number, y: number) => void;
   onPlace: (page: number, x: number, y: number) => void;
   onPlaceNote: (page: number, x: number, y: number) => void;
   onCreateMarkup: (page: number, kind: MarkupKind, rects: Rect4[]) => void;
+  onCreateRedaction: (page: number, rects: Rect4[]) => void;
   onCreate: (draft: ShapeDraft) => void;
   onSelect: (id: string | null) => void;
   /** While dragging, the object as it would look. Null when the drag ends. */
@@ -139,11 +149,13 @@ export function PageView({
   selectedId,
   tool,
   drawStyle,
+  redactSnap,
   disabled,
   onAdd,
   onPlace,
   onPlaceNote,
   onCreateMarkup,
+  onCreateRedaction,
   onCreate,
   onSelect,
   onPreview,
@@ -164,7 +176,7 @@ export function PageView({
   const firstDraw = useRef(true);
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<ShapeDraft | null>(null);
-  const [markDraft, setMarkDraft] = useState<Rect4 | null>(null);
+  const [markDraft, setMarkDraft] = useState<MarkDraft | null>(null);
   const [textBoxes, setTextBoxes] = useState<TextBox[] | null>(null);
   const shift = useMemo(() => measureBaselineShift(), []);
 
@@ -172,13 +184,18 @@ export function PageView({
   const target = Math.round(Math.min(Math.max(size.width, size.height) * scale * density, MAX_CANVAS_SIDE));
 
   const marking = isMarkupTool(tool);
+  const redacting = tool === "redact";
+  const markKind: MarkupKind | "redact" | null = isMarkupTool(tool) ? tool : redacting ? "redact" : null;
   const isDrawing = DRAW_KIND[tool] !== undefined;
   const textInteractive = !disabled && (tool === "select" || tool === "text" || tool === "eraser");
   const shapeInteractive = !disabled && (tool === "select" || tool === "eraser");
   const annotationInteractive = !disabled && (tool === "select" || tool === "eraser");
 
   const annotations = objects.filter(isAnnotation) as AnnotationObject[];
-  const drawn = objects.filter((object): object is DrawnObject => object.type !== "text" && !isAnnotation(object));
+  const redactions = objects.filter((object): object is RedactObject => object.type === "redact");
+  const drawn = objects.filter(
+    (object): object is DrawnObject => object.type !== "text" && object.type !== "redact" && !isAnnotation(object),
+  );
   const texts = objects.filter((object): object is TextObject => object.type === "text");
   const selectedObject = drawn.find((object) => object.id === selectedId) ?? null;
   const selectedShape: ShapeObject | null = selectedObject && selectedObject.type !== "image" ? selectedObject : null;
@@ -209,9 +226,10 @@ export function PageView({
     };
   }, [doc, pageNumber, target]);
 
-  // The lines of text on this page are read once, the first time a markup tool is chosen, so markup can snap to them.
+  // The lines of text on this page are read once, the first time a markup or redact tool is chosen, so marks can snap to them.
+  const needsText = marking || redacting;
   useEffect(() => {
-    if (!marking || textBoxes !== null) return;
+    if (!needsText || textBoxes !== null) return;
     let cancelled = false;
     doc
       .textBoxes(pageNumber)
@@ -225,7 +243,7 @@ export function PageView({
     return () => {
       cancelled = true;
     };
-  }, [marking, textBoxes, doc, pageNumber]);
+  }, [needsText, textBoxes, doc, pageNumber]);
 
   // Releasing the button anywhere ends an eraser sweep.
   useEffect(() => {
@@ -261,7 +279,7 @@ export function PageView({
     }
     event.currentTarget.focus();
     onSelect(object.id);
-    if (object.type === "markup") return; // a highlight, underline or strikethrough stays where it was made
+    if (object.type === "markup" || object.type === "redact") return; // these stay where they were made
     moveRef.current = { object, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, moved: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -391,7 +409,7 @@ export function PageView({
     onPreview(null);
   }
 
-  /* ---------- adding text and notes, placing images, marking up and drawing ---------- */
+  /* ---------- adding text and notes, placing images, marking up, redacting and drawing ---------- */
 
   function endFor(state: DrawState, point: Point, shiftKey: boolean): Point {
     if (!shiftKey || state.kind === "freehand") return point;
@@ -427,9 +445,9 @@ export function PageView({
       onPlaceNote(pageNumber, point[0], point[1]);
       return;
     }
-    if (isMarkupTool(tool)) {
-      markRef.current = { pointerId: event.pointerId, kind: tool, start: point };
-      setMarkDraft([point[0], point[1], point[0], point[1]]);
+    if (markKind) {
+      markRef.current = { pointerId: event.pointerId, kind: markKind, start: point };
+      setMarkDraft({ rect: [point[0], point[1], point[0], point[1]], redact: markKind === "redact" });
       event.currentTarget.setPointerCapture(event.pointerId);
       event.preventDefault();
       return;
@@ -450,7 +468,7 @@ export function PageView({
     const mark = markRef.current;
     if (mark && mark.pointerId === event.pointerId) {
       const point = pointFrom(event);
-      if (point) setMarkDraft(normalizeRect(mark.start[0], mark.start[1], point[0], point[1]));
+      if (point) setMarkDraft({ rect: normalizeRect(mark.start[0], mark.start[1], point[0], point[1]), redact: mark.kind === "redact" });
       return;
     }
     const state = drawRef.current;
@@ -474,9 +492,15 @@ export function PageView({
       const point = pointFrom(event) ?? mark.start;
       const rect = normalizeRect(mark.start[0], mark.start[1], point[0], point[1]);
       if (isMeaningfulRect(rect)) {
-        // Over text the markup follows its lines. Over anything else it marks exactly the box that was dragged.
-        const snapped = textBoxes ? snapRects(textBoxes, rect) : [];
-        onCreateMarkup(pageNumber, mark.kind, (snapped.length > 0 ? snapped : [rect]).slice(0, MAX_MARKUP_RECTS));
+        if (mark.kind === "redact") {
+          // A redaction marks exactly what is drawn. With snapping on, that follows the lines of text under the box.
+          const snapped = redactSnap && textBoxes ? snapRects(textBoxes, rect) : [];
+          onCreateRedaction(pageNumber, snapped.length > 0 ? snapped : [rect]);
+        } else {
+          // Over text the markup follows its lines. Over anything else it marks exactly the box that was dragged.
+          const snapped = textBoxes ? snapRects(textBoxes, rect) : [];
+          onCreateMarkup(pageNumber, mark.kind, (snapped.length > 0 ? snapped : [rect]).slice(0, MAX_MARKUP_RECTS));
+        }
       }
       return;
     }
@@ -507,13 +531,22 @@ export function PageView({
   const cursor =
     tool === "text"
       ? "cursor-text"
-      : isDrawing || tool === "place" || tool === "note" || marking
+      : isDrawing || tool === "place" || tool === "note" || marking || redacting
         ? "cursor-crosshair"
         : tool === "eraser"
           ? "cursor-pointer"
           : "cursor-default";
 
   const annotationHandlers: AnnotationHandlers = {
+    down: (event, object) => startMove(event, object),
+    move: continueMove,
+    up: endMove,
+    enter: (event, object) => sweepOver(event, object),
+    key: (event, object) => handleObjectKeyDown(event, object),
+    focus: (object) => onSelect(object.id),
+  };
+
+  const redactionHandlers: RedactionHandlers = {
     down: (event, object) => startMove(event, object),
     move: continueMove,
     up: endMove,
@@ -543,7 +576,7 @@ export function PageView({
       style={{
         width: size.width * scale,
         height: size.height * scale,
-        touchAction: isDrawing || tool === "place" || tool === "note" || marking ? "none" : undefined,
+        touchAction: isDrawing || tool === "place" || tool === "note" || marking || redacting ? "none" : undefined,
       }}
       onPointerDown={handleBackgroundPointerDown}
       onPointerMove={handleBackgroundPointerMove}
@@ -674,8 +707,31 @@ export function PageView({
       </div>
 
       {/* Annotations are drawn above everything else, as they are in the saved PDF. */}
-      <AnnotationVisuals objects={annotations} size={size} scale={scale} selectedId={selectedId} draft={markDraft} />
+      <AnnotationVisuals
+        objects={annotations}
+        size={size}
+        scale={scale}
+        selectedId={selectedId}
+        draft={markDraft && !markDraft.redact ? markDraft.rect : null}
+      />
       {hitsOnTop && annotationHits}
+
+      {/* Redactions cover everything, including annotations, as they will in the saved file. */}
+      <RedactionVisuals
+        objects={redactions}
+        size={size}
+        scale={scale}
+        selectedId={selectedId}
+        draft={markDraft?.redact ? markDraft.rect : null}
+      />
+      <RedactionHits
+        objects={redactions}
+        size={size}
+        scale={scale}
+        pageNumber={pageNumber}
+        interactive={annotationInteractive}
+        handlers={redactionHandlers}
+      />
 
       {(selectedShape || selectedImage) && tool === "select" && (
         <svg

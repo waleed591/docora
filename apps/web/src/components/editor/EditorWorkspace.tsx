@@ -9,6 +9,7 @@ import {
   ChevronUp,
   Circle,
   Eraser,
+  EyeOff,
   FileSignature,
   Highlighter,
   ImagePlus,
@@ -35,6 +36,7 @@ import {
 } from "lucide-react";
 import { PageView } from "@/components/editor/PageView";
 import { PropertiesPanel } from "@/components/editor/PropertiesPanel";
+import { RedactionDialog } from "@/components/editor/RedactionDialog";
 import { SignatureDialog } from "@/components/editor/SignatureDialog";
 import { ThumbnailSidebar } from "@/components/editor/ThumbnailSidebar";
 import { ResultCard } from "@/components/tools/ResultCard";
@@ -69,12 +71,14 @@ import {
   clampPosition,
   countAnnotations,
   countObjects,
+  countRedactions,
   describeCounts,
   exportable,
   makeShape,
   newImageObject,
   newMarkupObject,
   newNoteObject,
+  newRedactObject,
   newTextObject,
   pagesWithObjects,
   pointCount,
@@ -87,6 +91,7 @@ import {
   type ObjectPatch,
   type ShapeDraft,
 } from "@/lib/editor/objects";
+import { MAX_REDACT_PAGES, MAX_REDACT_RECTS, chunkRects, describePages, redactionTotals } from "@/lib/editor/redact";
 import { isLatinText } from "@/lib/editor/text-rules";
 import type { EditObject, MarkupKind, Rect4, Tool } from "@/lib/editor/types";
 import { canRedo, canUndo, commit, createHistory, redo, replace, undo, type History } from "@/lib/history";
@@ -113,6 +118,7 @@ const TOOLS: Array<{ tool: Tool; label: string; icon: LucideIcon }> = [
   { tool: "underline", label: "Underline", icon: Underline },
   { tool: "strikeout", label: "Strikethrough", icon: Strikethrough },
   { tool: "note", label: "Sticky note", icon: StickyNote },
+  { tool: "redact", label: "Redact (permanently black out)", icon: EyeOff },
   { tool: "eraser", label: "Eraser (removes marks you added)", icon: Eraser },
 ];
 
@@ -169,6 +175,8 @@ export function EditorWorkspace() {
   const [tool, setTool] = useState<Tool>("select");
   const [drawStyle, setDrawStyle] = useState<DrawStyle>(DEFAULT_DRAW_STYLE);
   const [markColors, setMarkColors] = useState<Record<MarkupKind, string>>(MARK_COLORS);
+  const [redactSnap, setRedactSnap] = useState(true);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [preview, setPreview] = useState<EditObject | null>(null);
   const [assets, setAssets] = useState<Record<string, Asset>>({});
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -209,6 +217,10 @@ export function EditorWorkspace() {
   const exportObjects = useMemo(() => toExport(objects), [objects]);
   const counts = countObjects(exportObjects);
   const annotationCount = countAnnotations(exportObjects);
+  const redactionCount = countRedactions(exportObjects);
+  const redaction = useMemo(() => redactionTotals(objects), [objects]);
+  const redactTooMany = redaction.pages.length > MAX_REDACT_PAGES || redaction.rects > MAX_REDACT_RECTS;
+  const flattenedAnnotations = countAnnotations(exportObjects.filter((object) => redaction.pages.includes(object.page)));
   const savedPages = pagesWithObjects(exportObjects);
   const unsupportedText = objects.some((object) => object.type === "text" && !isLatinText(object.text));
   const busy = phase.kind === "processing";
@@ -493,6 +505,28 @@ export function EditorWorkspace() {
     [apply, markColors, objects],
   );
 
+  const handleCreateRedaction = useCallback(
+    (page: number, rects: Rect4[]) => {
+      // One drag can cover many lines. They are split into several redactions rather than cut off, so none is dropped.
+      const groups = chunkRects(rects);
+      if (objects.length + groups.length > MAX_OBJECTS) {
+        setNotice(`You can add up to ${MAX_OBJECTS} items.`);
+        return;
+      }
+      const totals = redactionTotals(objects);
+      const pagesAfter = new Set([...totals.pages, page]).size;
+      if (pagesAfter > MAX_REDACT_PAGES || totals.rects + rects.length > MAX_REDACT_RECTS) {
+        setNotice(`You can redact up to ${MAX_REDACT_PAGES} pages and ${MAX_REDACT_RECTS} areas at a time.`);
+        return;
+      }
+      const ids = groups.map(() => newId("redact"));
+      apply((list) => [...list, ...groups.map((group, index) => newRedactObject(ids[index], page, group))]);
+      setSelectedId(ids[0]);
+      setNotice(null);
+    },
+    [apply, objects],
+  );
+
   const handlePlaceNote = useCallback(
     (page: number, x: number, y: number) => {
       if (objects.length >= MAX_OBJECTS || countAnnotations(objects) >= MAX_ANNOTATIONS) {
@@ -562,7 +596,7 @@ export function EditorWorkspace() {
 
   useEffect(() => {
     keyHandlerRef.current = (event) => {
-      if (!hasDoc || showResult || signatureOpen) return;
+      if (!hasDoc || showResult || signatureOpen || confirmOpen) return;
       const target = event.target as HTMLElement | null;
       const typing = target !== null && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
       const inObject = target?.closest?.("[data-object-id]") != null;
@@ -618,6 +652,7 @@ export function EditorWorkspace() {
     savedScroll.current = 0;
     setNotice(null);
     setSignatureOpen(false);
+    setConfirmOpen(false);
     clearAssets();
   }
 
@@ -626,7 +661,7 @@ export function EditorWorkspace() {
     if (next === null) resetEditor();
   }
 
-  const canSave = file !== null && exportObjects.length > 0 && !unsupportedText && !busy;
+  const canSave = file !== null && exportObjects.length > 0 && !unsupportedText && !redactTooMany && !busy;
 
   /** Sends the images that are on pages to the server (once each), then starts the edit. */
   async function startSave(target: UploadedFile): Promise<JobInfo> {
@@ -656,10 +691,18 @@ export function EditorWorkspace() {
     }
   }
 
-  function save() {
+  function runSave() {
     if (!file) return;
     const target = file;
+    setConfirmOpen(false);
     void run(() => startSave(target), { queued: "Waiting in the queue…", running: "Saving your PDF…" });
+  }
+
+  function save() {
+    if (!file) return;
+    // Redaction can't be undone in the saved file, so it is confirmed first.
+    if (redaction.pages.length > 0) setConfirmOpen(true);
+    else runSave();
   }
 
   function startOver() {
@@ -672,6 +715,12 @@ export function EditorWorkspace() {
 
   const visiblePages =
     layout.tops.length === 0 ? [] : Array.from({ length: lastVisible - firstVisible + 1 }, (_, index) => firstVisible + index);
+
+  const resultMessage =
+    `${describeCounts({ ...counts, annotations: annotationCount, redactions: redactionCount })} added on ${savedPages.length} page${savedPages.length === 1 ? "" : "s"}. It passed its integrity check.` +
+    (redaction.pages.length > 0
+      ? ` Page${redaction.pages.length === 1 ? "" : "s"} ${describePages(redaction.pages)} ${redaction.pages.length === 1 ? "was" : "were"} rebuilt as ${redaction.pages.length === 1 ? "a picture" : "pictures"}, so the covered text is removed. Look through the file before you share it.`
+      : "");
 
   return (
     <div className="space-y-4">
@@ -703,7 +752,7 @@ export function EditorWorkspace() {
           </button>
           <ResultCard
             title="Your edited PDF is ready"
-            message={`${describeCounts({ ...counts, annotations: annotationCount })} added on ${savedPages.length} page${savedPages.length === 1 ? "" : "s"}. It passed its integrity check.`}
+            message={resultMessage}
             downloadHref={`${API_URL}${phase.job.download_url}`}
             downloadLabel={`Download ${phase.job.result_name ?? "edited.pdf"}`}
             resetLabel="Edit another PDF"
@@ -817,9 +866,11 @@ export function EditorWorkspace() {
                   title={
                     unsupportedText
                       ? "Some text has characters that can't be saved yet"
-                      : exportObjects.length === 0
-                        ? "Add some text, drawings, images or annotations first"
-                        : "Save a new PDF with your changes"
+                      : redactTooMany
+                        ? `Too many redactions: the limit is ${MAX_REDACT_PAGES} pages and ${MAX_REDACT_RECTS} areas`
+                        : exportObjects.length === 0
+                          ? "Add some text, drawings, images, annotations or redactions first"
+                          : "Save a new PDF with your changes"
                   }
                   className={buttonStyles({ size: "sm" })}
                 >
@@ -845,6 +896,12 @@ export function EditorWorkspace() {
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" aria-hidden />
                   <p>{phase.message}</p>
                 </div>
+              )}
+              {redactTooMany && (
+                <p className="border-b border-red-500/40 bg-red-500/5 px-4 py-2 text-sm">
+                  There are too many redactions to save at once ({redaction.pages.length} pages, {redaction.rects} areas). The limit is{" "}
+                  {MAX_REDACT_PAGES} pages and {MAX_REDACT_RECTS} areas. Delete some, or save in two rounds.
+                </p>
               )}
               {notice && <p className="border-b border-border bg-surface-2 px-4 py-2 text-sm">{notice}</p>}
             </div>
@@ -875,11 +932,13 @@ export function EditorWorkspace() {
                         selectedId={selectedId}
                         tool={tool}
                         drawStyle={drawStyle}
+                        redactSnap={redactSnap}
                         disabled={busy}
                         onAdd={handleAdd}
                         onPlace={handlePlace}
                         onPlaceNote={handlePlaceNote}
                         onCreateMarkup={handleCreateMarkup}
+                        onCreateRedaction={handleCreateRedaction}
                         onCreate={handleCreate}
                         onSelect={setSelectedId}
                         onPreview={setPreview}
@@ -903,8 +962,11 @@ export function EditorWorkspace() {
                 drawingCount={counts.drawings}
                 imageCount={counts.images}
                 annotationCount={annotationCount}
+                redactionCount={redactionCount}
                 markColors={markColors}
                 onMarkColor={(kind, color) => setMarkColors((previous) => ({ ...previous, [kind]: color }))}
+                redactSnap={redactSnap}
+                onRedactSnap={setRedactSnap}
                 pageCount={savedPages.length}
                 disabled={busy}
                 onChange={changeSelected}
@@ -919,6 +981,16 @@ export function EditorWorkspace() {
                 onUse={(blob, name) => void handleSignatureMade(blob, name)}
                 onUseRecent={handleSignatureReused}
                 onClose={() => setSignatureOpen(false)}
+              />
+            )}
+
+            {confirmOpen && (
+              <RedactionDialog
+                pages={redaction.pages}
+                areas={redaction.rects}
+                flattenedAnnotations={flattenedAnnotations}
+                onConfirm={runSave}
+                onClose={() => setConfirmOpen(false)}
               />
             )}
           </div>

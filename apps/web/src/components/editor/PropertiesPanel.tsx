@@ -13,12 +13,25 @@ import {
   Underline,
   type LucideIcon,
 } from "lucide-react";
+import { AnnotationControls, MarkupToolPanel } from "@/components/editor/AnnotationControls";
 import { buttonStyles } from "@/components/ui/button-styles";
 import { MAX_CROP_SUM, MAX_IMAGE_SIZE, MIN_IMAGE_SIZE, normalizeAngle, setCrop, setImageSize } from "@/lib/editor/images";
-import type { DrawStyle, ObjectPatch } from "@/lib/editor/objects";
+import { isMarkupTool } from "@/lib/editor/markup";
+import { describeCounts, type DrawStyle, type ObjectPatch } from "@/lib/editor/objects";
+import { MAX_REDACT_PAGES, MAX_REDACT_RECTS } from "@/lib/editor/redact";
 import { MAX_STROKE, MIN_STROKE } from "@/lib/editor/shapes";
 import { isLatinText, MAX_SIZE, MAX_TEXT_LENGTH, MIN_SIZE, normalizeText } from "@/lib/editor/text-rules";
-import type { BoxObject, Crop, EditObject, ImageObject, MarkupKind, ShapeObject, TextAlign, TextObject, Tool } from "@/lib/editor/types"; import { AnnotationControls, MarkupToolPanel } from "@/components/editor/AnnotationControls"; import { isMarkupTool } from "@/lib/editor/markup";
+import type {
+  BoxObject,
+  Crop,
+  EditObject,
+  ImageObject,
+  MarkupKind,
+  ShapeObject,
+  TextAlign,
+  TextObject,
+  Tool,
+} from "@/lib/editor/types";
 import { cn } from "@/lib/cn";
 
 const SWATCHES = ["#000000", "#d11a2a", "#1a56d1", "#14833b", "#c46a00"];
@@ -452,6 +465,59 @@ function ImageControls({
   );
 }
 
+function RedactionControls() {
+  return (
+    <div className="space-y-2 text-sm">
+      <p className="font-medium">Redaction</p>
+      <p className="text-xs text-muted">
+        This area will be painted solid black, and what is under it removed from the saved file. It can&apos;t be moved: delete it and
+        draw it again. Nothing is removed until you save.
+      </p>
+    </div>
+  );
+}
+
+function RedactionToolPanel({
+  snap,
+  disabled,
+  onSnap,
+}: {
+  snap: boolean;
+  disabled: boolean;
+  onSnap: (snap: boolean) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <p>
+        Drag over what must be hidden. It is shown as solid black here, and is only removed from the file when you save.
+      </p>
+      <label className="flex cursor-pointer items-start gap-3">
+        <input
+          type="checkbox"
+          checked={snap}
+          disabled={disabled}
+          onChange={(event) => onSnap(event.target.checked)}
+          className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+        />
+        <span>
+          Snap to lines of text
+          <span className="block text-xs">
+            Covers the full height of each line you touch. Turn it off to black out exactly the box you drag. On turned pages and scans it
+            always covers the box you drag.
+          </span>
+        </span>
+      </label>
+      <ul className="list-disc space-y-1 pl-5 text-xs">
+        <li>Saving rebuilds each redacted page as a picture, so none of its text stays selectable.</li>
+        <li>
+          At most {MAX_REDACT_PAGES} pages and {MAX_REDACT_RECTS} areas per save.
+        </li>
+        <li>Look through the saved file before you share it.</li>
+      </ul>
+    </div>
+  );
+}
+
 interface Props {
   tool: Tool;
   selected: EditObject | null;
@@ -459,7 +525,13 @@ interface Props {
   onDrawStyle: (patch: Partial<DrawStyle>) => void;
   textBoxCount: number;
   drawingCount: number;
- imageCount: number; annotationCount: number; markColors: Record<MarkupKind, string>; onMarkColor: (kind: MarkupKind, color: string) => void;
+  imageCount: number;
+  annotationCount: number;
+  redactionCount: number;
+  markColors: Record<MarkupKind, string>;
+  onMarkColor: (kind: MarkupKind, color: string) => void;
+  redactSnap: boolean;
+  onRedactSnap: (snap: boolean) => void;
   pageCount: number;
   disabled: boolean;
   onChange: (patch: ObjectPatch, key: string) => void;
@@ -475,7 +547,13 @@ export function PropertiesPanel({
   onDrawStyle,
   textBoxCount,
   drawingCount,
-    imageCount, annotationCount, markColors, onMarkColor,
+  imageCount,
+  annotationCount,
+  redactionCount,
+  markColors,
+  onMarkColor,
+  redactSnap,
+  onRedactSnap,
   pageCount,
   disabled,
   onChange,
@@ -483,7 +561,7 @@ export function PropertiesPanel({
   onDelete,
 }: Props) {
   const drawing = TOOL_NAMES[tool];
-  const total = textBoxCount + drawingCount + imageCount + annotationCount;
+  const total = textBoxCount + drawingCount + imageCount + annotationCount + redactionCount;
 
   return (
     <aside
@@ -496,7 +574,11 @@ export function PropertiesPanel({
         <div className="mt-3 space-y-4">
           {selected.type === "text" ? (
             <TextControls selected={selected} disabled={disabled} onChange={onChange} />
-          ) : selected.type === "markup" || selected.type === "note" ? (<AnnotationControls selected={selected} disabled={disabled} onChange={onChange} />) : selected.type === "image" ? (
+          ) : selected.type === "redact" ? (
+            <RedactionControls />
+          ) : selected.type === "markup" || selected.type === "note" ? (
+            <AnnotationControls selected={selected} disabled={disabled} onChange={onChange} />
+          ) : selected.type === "image" ? (
             <ImageControls key={selected.id} selected={selected} disabled={disabled} onReplace={onReplace} />
           ) : (
             <ShapeControls selected={selected} drawStyle={drawStyle} disabled={disabled} onChange={onChange} />
@@ -534,7 +616,10 @@ export function PropertiesPanel({
         </div>
       ) : (
         <div className="mt-3 space-y-3 text-sm text-muted">
-          {tool === "text" && <p>Click anywhere on a page to add a text box there.</p>} {isMarkupTool(tool) && <MarkupToolPanel tool={tool} markColors={markColors} disabled={disabled} onMarkColor={onMarkColor} />} {tool === "note" && <p>Click on a page where you want a sticky note, then type the comment in the panel.</p>} {annotationCount > 0 && <p>{annotationCount} annotation{annotationCount === 1 ? "" : "s"} added.</p>}
+          {tool === "text" && <p>Click anywhere on a page to add a text box there.</p>}
+          {isMarkupTool(tool) && <MarkupToolPanel tool={tool} markColors={markColors} disabled={disabled} onMarkColor={onMarkColor} />}
+          {tool === "redact" && <RedactionToolPanel snap={redactSnap} disabled={disabled} onSnap={onRedactSnap} />}
+          {tool === "note" && <p>Click on a page where you want a sticky note, then type the comment in the panel.</p>}
           {tool === "place" && <p>Click on a page where you want the image or signature. Press Escape to cancel.</p>}
           {tool === "eraser" && <p>Click a mark you added to remove it, or hold the button and sweep across several. This only removes things you added.</p>}
           {tool === "select" && (
@@ -546,7 +631,7 @@ export function PropertiesPanel({
           <p>
             {total === 0
               ? "Nothing added yet."
-              : `${textBoxCount} text box${textBoxCount === 1 ? "" : "es"}, ${drawingCount} drawing${drawingCount === 1 ? "" : "s"} and ${imageCount} image${imageCount === 1 ? "" : "s"} on ${pageCount} page${pageCount === 1 ? "" : "s"}.`}
+              : `${describeCounts({ text: textBoxCount, drawings: drawingCount, images: imageCount, annotations: annotationCount, redactions: redactionCount })} on ${pageCount} page${pageCount === 1 ? "" : "s"}.`}
           </p>
         </div>
       )}

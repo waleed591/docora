@@ -25,7 +25,8 @@ export type Tool =
   | "highlight"
   | "underline"
   | "strikeout"
-  | "note";
+  | "note"
+  | "redact";
 
 interface Base {
   id: string;
@@ -110,9 +111,15 @@ export interface NoteObject extends Base {
   color: string;
 }
 
+/** Areas to black out permanently. The page they are on is rebuilt as a picture when the file is saved. */
+export interface RedactObject extends Base {
+  type: "redact";
+  rects: Rect4[];
+}
+
 export type ShapeObject = LineObject | BoxObject | FreehandObject;
 /** Everything that is drawn onto the page itself: shapes and images, stacked in the order they were made. */
 export type DrawnObject = ShapeObject | ImageObject;
 /** Everything that is saved as a real PDF annotation. */
 export type AnnotationObject = MarkupObject | NoteObject;
-export type EditObject = TextObject | DrawnObject | AnnotationObject;
+export type EditObject = TextObject | DrawnObject | AnnotationObject | RedactObject;

@@ -26,6 +26,7 @@ import type {
   PageSize,
   Point,
   Rect4,
+  RedactObject,
   ShapeObject,
   TextAlign,
   TextObject,
@@ -37,7 +38,7 @@ export const MAX_IMAGE_OBJECTS = 30;
 export const MAX_IMAGE_FILES = 20;
 export const DEFAULT_COLOR = "#000000";
 
-const MIN_EXPORT_RECT = 1; // points; smaller markup rectangles are left out of the saved file
+const MIN_EXPORT_RECT = 1; // points; smaller markup and redaction rectangles are left out of the saved file
 
 /** The look given to the next shape you draw. */
 export interface DrawStyle {
@@ -69,7 +70,8 @@ export type ObjectPatch =
   | Partial<FreehandObject>
   | Partial<ImageObject>
   | Partial<MarkupObject>
-  | Partial<NoteObject>;
+  | Partial<NoteObject>
+  | Partial<RedactObject>;
 
 export function isAnnotation(object: EditObject): object is AnnotationObject {
   return object.type === "markup" || object.type === "note";
@@ -133,6 +135,10 @@ export function newNoteObject(id: string, page: number, x: number, y: number, co
   return { id, type: "note", page, x, y, text, color };
 }
 
+export function newRedactObject(id: string, page: number, rects: readonly Rect4[]): RedactObject {
+  return { id, type: "redact", page, rects: rects.map((rect): Rect4 => [rect[0], rect[1], rect[2], rect[3]]) };
+}
+
 export function updateObject(objects: readonly EditObject[], id: string, patch: ObjectPatch): EditObject[] {
   // A patch only carries fields that belong to the object it is applied to.
   return objects.map((object) => (object.id === id ? ({ ...object, ...patch } as EditObject) : object));
@@ -150,14 +156,14 @@ export function clampPosition(x: number, y: number, page: PageSize): { x: number
   };
 }
 
-/** The object moved by (dx, dy), kept on its page. Highlights, underlines and strikethroughs stay where they were made. */
+/** The object moved by (dx, dy), kept on its page. Highlights, underlines, strikethroughs and redactions stay where they were made. */
 export function translateObject(object: EditObject, dx: number, dy: number, page: PageSize): EditObject {
   if (object.type === "text") {
     const position = clampPosition(object.x + dx, object.y + dy, page);
     return { ...object, x: position.x, y: position.y };
   }
   if (object.type === "image") return moveImage(object, dx, dy, page);
-  if (object.type === "markup") return object;
+  if (object.type === "markup" || object.type === "redact") return object;
   if (object.type === "note") {
     return {
       ...object,
@@ -229,6 +235,7 @@ function isExportable(object: EditObject): boolean {
     case "image":
       return object.w >= 1 && object.h >= 1;
     case "markup":
+    case "redact":
       return usableRects(object.rects).length > 0;
     case "note":
       return cleanComment(object.text).trim() !== "";
@@ -279,11 +286,14 @@ export type ExportObject =
       crop: Crop;
     }
   | { type: MarkupKind; page: number; color: string; rects: Rect4[]; comment: string }
-  | { type: "note"; page: number; x: number; y: number; text: string; color: string };
+  | { type: "note"; page: number; x: number; y: number; text: string; color: string }
+  | { type: "redact"; page: number; rects: Rect4[] };
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const round4 = (value: number) => Math.round(value * 10000) / 10000;
 const colorOf = (value: string) => (isHexColor(value) ? value : DEFAULT_COLOR);
+const roundedRects = (rects: readonly Rect4[]): Rect4[] =>
+  usableRects(rects).map((rect): Rect4 => [round2(rect[0]), round2(rect[1]), round2(rect[2]), round2(rect[3])]);
 
 function toExportObject(object: EditObject, fileIdFor: (assetId: string) => string): ExportObject {
   switch (object.type) {
@@ -351,7 +361,7 @@ function toExportObject(object: EditObject, fileIdFor: (assetId: string) => stri
         type: object.kind,
         page: object.page,
         color: colorOf(object.color),
-        rects: usableRects(object.rects).map((rect): Rect4 => [round2(rect[0]), round2(rect[1]), round2(rect[2]), round2(rect[3])]),
+        rects: roundedRects(object.rects),
         comment: cleanComment(object.comment),
       };
     case "note":
@@ -363,6 +373,8 @@ function toExportObject(object: EditObject, fileIdFor: (assetId: string) => stri
         text: cleanComment(object.text),
         color: colorOf(object.color),
       };
+    case "redact":
+      return { type: "redact", page: object.page, rects: roundedRects(object.rects) };
   }
 }
 
@@ -385,7 +397,12 @@ export function countAnnotations(objects: readonly { type: string }[]): number {
   return objects.filter((object) => ANNOTATION_TYPES.has(object.type)).length;
 }
 
-/** Text boxes, images and drawings. Annotations are counted separately. */
+/** How many redactions there are, in editor objects or in the saved form. */
+export function countRedactions(objects: readonly { type: string }[]): number {
+  return objects.filter((object) => object.type === "redact").length;
+}
+
+/** Text boxes, images and drawings. Annotations and redactions are counted separately. */
 export function countObjects(objects: readonly { type: string }[]): { text: number; drawings: number; images: number } {
   let text = 0;
   let images = 0;
@@ -393,12 +410,18 @@ export function countObjects(objects: readonly { type: string }[]): { text: numb
     if (object.type === "text") text += 1;
     else if (object.type === "image") images += 1;
   }
-  return { text, images, drawings: objects.length - text - images - countAnnotations(objects) };
+  return { text, images, drawings: objects.length - text - images - countAnnotations(objects) - countRedactions(objects) };
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-export function describeCounts(counts: { text: number; drawings: number; images?: number; annotations?: number }): string {
+export function describeCounts(counts: {
+  text: number;
+  drawings: number;
+  images?: number;
+  annotations?: number;
+  redactions?: number;
+}): string {
   const parts: string[] = [];
   if (counts.text > 0) parts.push(plural(counts.text, "text box", "text boxes"));
   if (counts.drawings > 0) parts.push(plural(counts.drawings, "drawing", "drawings"));
@@ -406,6 +429,8 @@ export function describeCounts(counts: { text: number; drawings: number; images?
   if (images > 0) parts.push(plural(images, "image", "images"));
   const annotations = counts.annotations ?? 0;
   if (annotations > 0) parts.push(plural(annotations, "annotation", "annotations"));
+  const redactions = counts.redactions ?? 0;
+  if (redactions > 0) parts.push(plural(redactions, "redaction", "redactions"));
   if (parts.length === 0) return "nothing";
   if (parts.length === 1) return parts[0];
   return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
