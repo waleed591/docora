@@ -111,8 +111,6 @@ interface Props {
   selectedId: string | null;
   tool: Tool;
   drawStyle: DrawStyle;
-  /** The colour for the next highlight, underline or strikethrough. */
-  markColors: Record<MarkupKind, string>;
   disabled: boolean;
   onAdd: (page: number, x: number, y: number) => void;
   onPlace: (page: number, x: number, y: number) => void;
@@ -141,7 +139,6 @@ export function PageView({
   selectedId,
   tool,
   drawStyle,
-  markColors,
   disabled,
   onAdd,
   onPlace,

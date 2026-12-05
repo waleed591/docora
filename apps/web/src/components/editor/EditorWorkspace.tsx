@@ -9,7 +9,8 @@ import {
   ChevronUp,
   Circle,
   Eraser,
- FileSignature, Highlighter, StickyNote, Strikethrough, Underline,
+  FileSignature,
+  Highlighter,
   ImagePlus,
   Loader2,
   Maximize,
@@ -23,7 +24,10 @@ import {
   Redo2,
   Save,
   Square,
+  StickyNote,
+  Strikethrough,
   Type,
+  Underline,
   Undo2,
   ZoomIn,
   ZoomOut,
@@ -55,6 +59,7 @@ import {
   visibleRange,
   zoomFromScale,
 } from "@/lib/editor/layout";
+import { MARK_COLORS, MAX_ANNOTATIONS, NOTE_SIZE } from "@/lib/editor/markup";
 import {
   DEFAULT_DRAW_STYLE,
   MAX_IMAGE_FILES,
@@ -62,11 +67,14 @@ import {
   MAX_OBJECTS,
   MAX_TOTAL_POINTS,
   clampPosition,
-  countAnnotations, countObjects,
+  countAnnotations,
+  countObjects,
   describeCounts,
   exportable,
   makeShape,
-  newImageObject, newMarkupObject, newNoteObject,
+  newImageObject,
+  newMarkupObject,
+  newNoteObject,
   newTextObject,
   pagesWithObjects,
   pointCount,
@@ -79,7 +87,7 @@ import {
   type ObjectPatch,
   type ShapeDraft,
 } from "@/lib/editor/objects";
-import { isLatinText } from "@/lib/editor/text-rules"; import { MARK_COLORS, MAX_ANNOTATIONS, NOTE_SIZE } from "@/lib/editor/markup";
+import { isLatinText } from "@/lib/editor/text-rules";
 import type { EditObject, MarkupKind, Rect4, Tool } from "@/lib/editor/types";
 import { canRedo, canUndo, commit, createHistory, redo, replace, undo, type History } from "@/lib/history";
 
@@ -100,7 +108,11 @@ const TOOLS: Array<{ tool: Tool; label: string; icon: LucideIcon }> = [
   { tool: "arrow", label: "Arrow", icon: ArrowUpRight },
   { tool: "rect", label: "Rectangle", icon: Square },
   { tool: "ellipse", label: "Ellipse", icon: Circle },
-   { tool: "pen", label: "Freehand pen", icon: Pencil }, { tool: "highlight", label: "Highlight", icon: Highlighter }, { tool: "underline", label: "Underline", icon: Underline }, { tool: "strikeout", label: "Strikethrough", icon: Strikethrough }, { tool: "note", label: "Sticky note", icon: StickyNote },
+  { tool: "pen", label: "Freehand pen", icon: Pencil },
+  { tool: "highlight", label: "Highlight", icon: Highlighter },
+  { tool: "underline", label: "Underline", icon: Underline },
+  { tool: "strikeout", label: "Strikethrough", icon: Strikethrough },
+  { tool: "note", label: "Sticky note", icon: StickyNote },
   { tool: "eraser", label: "Eraser (removes marks you added)", icon: Eraser },
 ];
 
@@ -155,7 +167,8 @@ export function EditorWorkspace() {
   const [editor, setEditor] = useState<EditorState>(INITIAL);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("select");
-  const [drawStyle, setDrawStyle] = useState<DrawStyle>(DEFAULT_DRAW_STYLE); const [markColors, setMarkColors] = useState<Record<MarkupKind, string>>(MARK_COLORS);
+  const [drawStyle, setDrawStyle] = useState<DrawStyle>(DEFAULT_DRAW_STYLE);
+  const [markColors, setMarkColors] = useState<Record<MarkupKind, string>>(MARK_COLORS);
   const [preview, setPreview] = useState<EditObject | null>(null);
   const [assets, setAssets] = useState<Record<string, Asset>>({});
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -194,7 +207,8 @@ export function EditorWorkspace() {
   const selected = objects.find((object) => object.id === selectedId) ?? null;
   const pending = pendingId ? assets[pendingId] : undefined;
   const exportObjects = useMemo(() => toExport(objects), [objects]);
- const counts = countObjects(exportObjects); const annotationCount = countAnnotations(exportObjects);
+  const counts = countObjects(exportObjects);
+  const annotationCount = countAnnotations(exportObjects);
   const savedPages = pagesWithObjects(exportObjects);
   const unsupportedText = objects.some((object) => object.type === "text" && !isLatinText(object.text));
   const busy = phase.kind === "processing";
@@ -465,7 +479,7 @@ export function EditorWorkspace() {
     [apply, drawStyle, objects],
   );
 
-    const handleCreateMarkup = useCallback(
+  const handleCreateMarkup = useCallback(
     (page: number, kind: MarkupKind, rects: Rect4[]) => {
       if (objects.length >= MAX_OBJECTS || countAnnotations(objects) >= MAX_ANNOTATIONS) {
         setNotice(`You can add up to ${MAX_ANNOTATIONS} annotations.`);
@@ -497,8 +511,12 @@ export function EditorWorkspace() {
     },
     [apply, objects, sizes],
   );
+
   const handleCommit = useCallback(
-    (updated: EditObject) => apply((list) => (list.some((object) => object === updated) ? list : list.map((object) => (object.id === updated.id ? updated : object)))),
+    (updated: EditObject) =>
+      apply((list) =>
+        list.some((object) => object === updated) ? list : list.map((object) => (object.id === updated.id ? updated : object)),
+      ),
     [apply],
   );
 
@@ -506,7 +524,8 @@ export function EditorWorkspace() {
     (id: string, dx: number, dy: number) => {
       const object = objects.find((entry) => entry.id === id);
       if (!object) return;
-      const moved = translateObject(object, dx, dy, sizes[object.page - 1]); if (moved === object) return;
+      const moved = translateObject(object, dx, dy, sizes[object.page - 1]);
+      if (moved === object) return;
       apply((list) => list.map((entry) => (entry.id === id ? moved : entry)), `move:${id}`);
     },
     [apply, objects, sizes],
@@ -799,7 +818,7 @@ export function EditorWorkspace() {
                     unsupportedText
                       ? "Some text has characters that can't be saved yet"
                       : exportObjects.length === 0
-                        ? "Add some text, drawings or images first"
+                        ? "Add some text, drawings, images or annotations first"
                         : "Save a new PDF with your changes"
                   }
                   className={buttonStyles({ size: "sm" })}
@@ -813,7 +832,7 @@ export function EditorWorkspace() {
             <div aria-live="polite">
               {tool === "place" && pending && (
                 <p role="status" className="border-b border-border bg-accent-soft px-4 py-2 text-sm">
-                  Click on a page where you want {pending.kind === "signature" ? "your signature" : `“${pending.name}”`}. Press Escape to cancel.
+                  Click on a page where you want {pending.kind === "signature" ? "your signature" : `"${pending.name}"`}. Press Escape to cancel.
                 </p>
               )}
               {busy && (
@@ -858,7 +877,9 @@ export function EditorWorkspace() {
                         drawStyle={drawStyle}
                         disabled={busy}
                         onAdd={handleAdd}
-                        onPlace={handlePlace} markColors={markColors} onCreateMarkup={handleCreateMarkup} onPlaceNote={handlePlaceNote}
+                        onPlace={handlePlace}
+                        onPlaceNote={handlePlaceNote}
+                        onCreateMarkup={handleCreateMarkup}
                         onCreate={handleCreate}
                         onSelect={setSelectedId}
                         onPreview={setPreview}
@@ -880,7 +901,10 @@ export function EditorWorkspace() {
                 onDrawStyle={(patch) => setDrawStyle((style) => ({ ...style, ...patch }))}
                 textBoxCount={counts.text}
                 drawingCount={counts.drawings}
-                imageCount={counts.images} annotationCount={annotationCount} markColors={markColors} onMarkColor={(kind, color) => setMarkColors((previous) => ({ ...previous, [kind]: color }))}
+                imageCount={counts.images}
+                annotationCount={annotationCount}
+                markColors={markColors}
+                onMarkColor={(kind, color) => setMarkColors((previous) => ({ ...previous, [kind]: color }))}
                 pageCount={savedPages.length}
                 disabled={busy}
                 onChange={changeSelected}
