@@ -23,8 +23,10 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
   turns the page upright before drawing, as the watermark and page-number tools do. The editor and the server share the
   same constants for line height, baseline, underline, arrow-head and annotation geometry, so what you see is what is
   saved.
-- **Stacking:** drawings and images go on a page first, in the order they were made, and text boxes go on top. The editor
-  draws them the same way. Annotations are separate, real PDF annotations that sit above the page content.
+- **Order of operations on save:** watermark and page numbers first, then drawings and images in the order they were
+  made, then text boxes, then annotations, then redaction, then the integrity checks, and finally password encryption.
+  Encryption is last because an encrypted file can't be inspected, and redaction is after everything else so it covers
+  everything on the page.
 - **Images and signatures:** an image the editor holds stays in the browser until you save. Only the images actually
   placed are then sent through the normal checked upload route, and the edit request names them. A signature is an
   ordinary image (drawn, typed or uploaded), and is not a certified digital signature.
@@ -33,10 +35,13 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
   the multiply blend so the text stays readable. Text, images, shapes, freehand and signatures are drawn into the page
   content on export. Markup snaps to lines of text on unrotated pages.
 - **Redaction:** permanent, by rendering redacted pages to images (200 DPI) with the redactions burned in, then rebuilding
-  those pages from the image alone. It runs last, so it covers everything else on the page. Bookmarks, document properties
-  and links between pages are not carried over. The server fails the save if a redacted page still has text or
-  annotations, and tests prove the redacted text is absent from every object in the file. permanent, by rendering redacted pages to images with the redactions burned in. A test must
-  prove the redacted text is absent from the output.
+  those pages from the image alone. It runs last among the edits, so it covers everything else on the page. Bookmarks,
+  document properties and links between pages are not carried over. The server fails the save if a redacted page still
+  has text or annotations, and tests prove the redacted text is absent from every object in the file. Search-based
+  redaction only finds areas in the browser. What it finds becomes ordinary redaction areas, so nothing about the
+  server's guarantee changes.
+- **Password on save:** AES-256, applied after all checks. The server then reopens the file and confirms it is encrypted,
+  that an empty password doesn't open it, and that the password does.
 - **Existing text and images:** not editable in place. "Cover and replace" is the only option offered, labelled as an
   overlay.
 - **Previews are real:** no mock previews. A schematic is never presented as the result.
@@ -47,8 +52,8 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 2. Page assembly, Merge by page, visual Split, Organize pages. Done.
 3. Result previews and live option previews. Done.
 4. OCR beside the page, Office source details. Done.
-5. Edit PDF workspace, in steps (below). B1 to B5 are done, and B6 is partly done (redaction).
-6. Then: AI tools, Flatten and Repair PDF, accounts, final hardening (CSP, isolation, Redis).
+5. Edit PDF workspace, B1 to B6. Done.
+6. Next: AI tools, Flatten and Repair PDF, accounts, final hardening (CSP, isolation, Redis).
 
 ### Edit PDF workspace steps
 
@@ -56,10 +61,11 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 | --- | --- | --- |
 | B1 | Viewer: zoom, fit width and fit page, page navigation, full screen, thumbnail sidebar, virtualised pages | Working |
 | B2 | Editing state with undo and redo, the export request, output validation | Working |
-| B3 | Text styling (size, colour, bold, italic, underline, alignment), line, arrow, rectangle, ellipse, freehand, eraser for your own marks, move and resize | Working |
+| B3 | Text styling, line, arrow, rectangle, ellipse, freehand, eraser for your own marks, move and resize | Working |
 | B4 | Images (insert, move, resize, rotate, crop in the panel) and signatures (draw, type, upload) | Working |
 | B5 | Real annotations: highlight, underline, strikethrough, sticky notes and comments | Working |
-| B6 | Redaction (Working). Search-based redaction (built, awaiting test). Watermark and page numbers inside the editor (Working). Password protection on save (built, awaiting test) | Partial: see the checklist |
+| B6 | Redaction, search-based redaction, watermark and page numbers, password on save | Working |
+
 ## Feature checklist
 
 ### Preview engine and page selection
@@ -145,7 +151,7 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 | Replace or edit an image that is already in the PDF | Not supported |
 | Flip, opacity, shadows | Not supported |
 
-### Edit PDF workspace: annotations, security and signing
+### Edit PDF workspace: annotations and signing
 | Feature | Status |
 | --- | --- |
 | Highlight, underline, strikethrough as real PDF annotations, snapping to lines of text | Working |
@@ -153,34 +159,37 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 | Comment on a highlight, underline or strikethrough | Working |
 | Sticky notes (place, type the comment, move) | Working |
 | Eraser and Delete for annotations | Working |
-| Existing links and annotations in the PDF are kept | Working (covered by a backend test) |
+| Existing links and annotations in the PDF are kept | Working |
 | Pop-up notes, replies, squiggly underline | Not supported |
 | Move a highlight, underline or strikethrough | Not supported: delete it and mark again, as in other viewers |
-| Signature by drawing | Working |
-| Signature by typing (four styles) | Working |
-| Signature by uploading an image, with optional white-background removal | Working |
+| Signature by drawing, typing (four styles) or uploading, with optional white-background removal | Working |
 | Reuse a signature made earlier in the session | Working |
 | A certified digital signature | Not supported: a signature here is a picture |
-| | Redaction: drag a black box, snapping to lines of text or exactly the box you drag | Working |
+
+### Edit PDF workspace: redaction, stamps and protection
+| Feature | Status |
+| --- | --- |
+| Redaction: drag a black box, snapping to lines of text or exactly the box you drag | Working |
 | Redaction: confirmation before saving, listing the pages and what will happen | Working |
 | Redaction: the covered text is absent from the saved file, checked by the server before download | Working |
 | Redaction: selecting and deleting areas, eraser, undo and redo | Working |
 | Redaction: move an area | Not supported: delete it and draw it again |
-| | Redaction by searching for a word, phrase, email address or long number across all pages | Built, awaiting test |
-| Watermark inside the editor, with a live preview of any page | Built, working |
-| Page numbers inside the editor, with a live preview of any page | Built, working | | |
-| | Password protection when saving (AES-256, applied last, checked before download) | Built, awaiting test |
-| Removing a password from a PDF | Working as the separate Unlock tool. Not inside the editor | | Working as separate tools (Protect, Unlock). Not inside the editor yet (B6) |
-| Watermark and page numbers | Working as separate tools with live previews. Not inside the editor yet (B6) |
+| Redaction by searching for a word, phrase, email address, phone-like or long number across all pages | Working |
+| Redaction by free-form pattern (regular expression) | Not supported: a bad pattern could freeze the page |
+| Redaction of scans and pictures of text by search | Not supported: only the file's text layer is searched. Drag instead |
+| Watermark inside the editor, with a live preview of any page | Working |
+| Page numbers inside the editor, with a live preview of any page | Working |
+| Watermark or page numbers on a chosen range of pages | Not supported: they go on every page |
+| Password protection when saving (AES-256, applied last, checked before download) | Working |
+| Removing a password from a PDF | Working as the separate Unlock tool. Not inside the editor |
 
 ### Edit PDF workspace: export and reliability
 | Feature | Status |
 | --- | --- |
 | Generate a valid downloadable PDF | Working |
-| Original content preserved: only the pages you edited are touched | Working |
-| Edits preserved (text, shapes, drawings, images, signatures) | Working |
-| Annotations preserved in the saved file | Built, Working |
-| Output checked before download is offered (opens, page count, edited pages draw, annotated pages hold their annotations) | Working for the first three checks. The annotation check is built, Working |
+| Original content preserved: only the pages you edited are touched (redacted pages are rebuilt as pictures) | Working |
+| Edits preserved (text, shapes, drawings, images, signatures, annotations) | Working |
+| Output checked before download is offered (opens, page count, edited pages draw, annotated pages hold their annotations, redacted pages hold no text, protected files are encrypted) | Working |
 | A failed check fails the job and never offers a download | Working (tested) |
 | Undo and redo (buttons, Ctrl+Z, Ctrl+Y) | Working |
 | A warning before leaving the page with unsaved edits | Working |

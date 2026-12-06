@@ -117,7 +117,8 @@ extensions block a PDF fetched by the page. All of them return `409 job_not_read
 
 `thumbnails`, `thumbnails/{page}` and `text/{page}` return `400 not_previewable` for results that are not PDFs.
 `images` and `images/{index}` return `400 not_previewable` for results that hold no images, such as a PDF, or a ZIP of
-PDFs from Split.
+PDFs from Split. A password-protected result (from Protect, or Edit PDF with a password) can't be rendered, so these
+routes can't preview it.
 
 ## Tools
 
@@ -165,7 +166,7 @@ Invalid page lists return `400 invalid_range`.
 
 These run the same code as the real tools on a single page or image, so the preview matches the result. Errors are the
 same as the real tools, plus `400 invalid_page` for a page beyond the end of the document and `400 invalid_image`
-for an image index beyond the end of the list.
+for an image index beyond the end of the list. The Edit PDF workspace uses the watermark and page-number previews.
 
 ### Conversion tools
 
@@ -217,23 +218,13 @@ rotation already applied. An area outside the image returns `400 invalid_crop`.
 
 ### Edit PDF
 
-`POST /api/tools/edit-pdf` with `{ "file_id": "…", "objects": [ … ] }` (upto 500 objects).The request may also carry `watermark` (`text` 1 to 60 Latin characters, `layout` `diagonal` or `horizontal`, `size`
-`small`, `medium` or `large`, `color` `grey`, `red` or `blue`, `opacity` 10 to 100) and `page_numbers` (`position`,
-`format`, `start` 1 to 9999 and `skip_first`, with the same values as the Page numbers tool). Either one, or both, can be
-sent with no objects. They are applied to every page first, using the same code as the Watermark and Page numbers tools,
-and every other edit is placed on top of them. A request with no objects, no watermark and no page numbers is refused
-with `422`. A blank watermark returns `400 invalid_text`, and other scripts `400 unsupported_characters`. It starts a job and returns
+`POST /api/tools/edit-pdf` with `{ "file_id": "…", "objects": [ … ] }` (up to 500 objects). It starts a job and returns
 `<name>-edited.pdf`. Original pages are kept as they are, and only the pages you edited are touched. Before the result is
 offered, the server reopens it, checks the page count, renders every edited page (up to 25) and confirms every annotated
 page holds at least the annotations it should. If a check fails the job fails with `export_invalid` and nothing is
-offered. A job that saves nothing is refused with `400 nothing_to_save`, and a page beyond the end with
-`400 invalid_page`.
-The request may also carry `password` (4 to 128 characters). It can be sent with no objects, and it is applied last, after
-every edit, stamp and redaction have been made and checked: the saved file is encrypted with AES-256 and needs the password
-to open. The server then reopens it and checks that it is encrypted, that an empty password doesn't open it, and that the
-password does, with every page. The password is not stored or logged and is never returned. A blank password or one with
-control characters returns `400 invalid_password`. An encrypted result can't be previewed (`thumbnails` and `text` fail),
-and downloads normally.
+offered. A request that saves nothing is refused with `400 nothing_to_save` (or `422` if it carries no objects, no
+stamps and no password at all), and a page beyond the end with `400 invalid_page`.
+
 Coordinates are PDF points measured from the top-left of the page **as displayed** (after the page's own rotation),
 and colours are `#rrggbb`. Each object has `type` and `page`, plus:
 
@@ -246,7 +237,20 @@ and colours are `#rrggbb`. Each object has `type` and `page`, plus:
 | `image` | `x`, `y`, `w`, `h` (the image's box before it is turned; `w` and `h` at least 1), `rotation` (degrees clockwise about the centre, -360 to 360), `file_id` (an image already uploaded with `POST /api/uploads`), `crop` (`[left, top, right, bottom]`, each a fraction from 0 to 0.9, with at most 0.9 removed along either direction) |
 | `highlight`, `underline`, `strikeout` | `color`, `rects` (1 to 100 rectangles as `[x0, y0, x1, y1]` in points from the top-left of the page as displayed, each at least 0.5 points wide and tall), `comment` (optional, up to 2,000 characters). Saved as a real PDF annotation with `QuadPoints`, so other viewers show it as a highlight, underline or strikethrough. A highlight blends with the text beneath it (multiply) |
 | `note` | `x`, `y` (top-left of the 20 point icon), `text` (up to 2,000 characters; a note with nothing written is left out), `color`. Saved as a real PDF sticky note (`Text` annotation) |
-| `redact` | `rects` (1 to 100 rectangles as `[x0, y0, x1, y1]` in points from the top-left of the page as displayed, each at least 0.5 points wide and tall). **Permanent.** Every page with a redaction is drawn at 200 DPI, the areas are painted solid black, and the page is rebuilt from that picture alone, so the covered text, vector content and annotations of that page are not in the new file |
+| `redact` | `rects` (1 to 100 rectangles as `[x0, y0, x1, y1]`, each at least 0.5 points wide and tall). **Permanent.** See below |
+
+The request may also carry `watermark` (`text` 1 to 60 Latin characters, `layout` `diagonal` or `horizontal`, `size`
+`small`, `medium` or `large`, `color` `grey`, `red` or `blue`, `opacity` 10 to 100) and `page_numbers` (`position`,
+`format`, `start` 1 to 9999 and `skip_first`, with the same values as the Page numbers tool). Either one, or both, can be
+sent with no objects. They are applied to every page first, using the same code as the Watermark and Page numbers tools,
+and every other edit is placed on top of them. A blank watermark returns `400 invalid_text`, and other scripts
+`400 unsupported_characters`.
+
+It may also carry `password` (4 to 128 characters). It can be sent with no objects, and it is applied last, after every
+edit, stamp and redaction have been made and checked: the saved file is encrypted with AES-256 and needs the password to
+open. The server then reopens it and checks that it is encrypted, that an empty password doesn't open it, and that the
+password does, with every page. The password is not stored or logged and is never returned. A blank password or one with
+control characters returns `400 invalid_password`. An encrypted result can't be previewed, and downloads normally.
 
 An image (including a signature, which is just an image) is placed by first uploading it (PNG, JPG or WebP) through the
 normal upload route and then naming its `file_id`. At most 50 images may be placed in one request, made from at most 20
@@ -255,19 +259,21 @@ an unknown or expired one with `404 file_not_found`. Transparent PNGs and WebPs 
 stay JPEG, and a picture is kept at no more than about 300 DPI at the size it is placed. The job fails with
 `image_damaged` if an image can't be read, or `images_too_large` if the images are too large to process together.
 
-On each page the drawings and images are placed first, in the order given, and text boxes go on top of them.
-Highlights, underlines, strikethroughs and notes are then added as real PDF annotations, using the page's rotation, so
-they show correctly on turned pages and a note's icon stays upright. They are added to the page's own annotation list,
-so links and annotations already in the PDF are kept. At most 200 annotations can be added at once
+**Stacking.** On each page the drawings and images are placed first, in the order given, and text boxes go on top of
+them. Highlights, underlines, strikethroughs and notes are then added as real PDF annotations, using the page's rotation,
+so they show correctly on turned pages and a note's icon stays upright. They are added to the page's own annotation
+list, so links and annotations already in the PDF are kept. At most 200 annotations can be added at once
 (`400 too_many_annotations`).
 
-**Redaction.** It runs after every other edit, so it also covers text, drawings, images and annotations you added on the same
-page. A redacted page becomes a picture: none of its text stays selectable, including text outside the black boxes, and
-annotations and links on it are removed (annotations you added on that page are flattened into the picture). The rebuilt
-file does not carry over bookmarks, document properties or links between pages, because these can hold text from a
-redacted page. Your original upload is not changed. At most 50 pages and 1,000 areas can be redacted per request
-(`400 too_many_redactions`). Before the result is offered, the server checks that each redacted page has no extractable
-text and no annotations, and fails the job with `export_invalid` if one does.
+**Redaction.** It runs after every other edit, so it also covers text, drawings, images, stamps and annotations you
+added on the same page. Every page with a redaction is drawn at 200 DPI, the areas are painted solid black, and the page
+is rebuilt from that picture alone: the covered text, vector content and annotations of that page are not in the new
+file, and none of its text stays selectable, including text outside the black boxes. Annotations you added on that page
+are flattened into the picture. The rebuilt file does not carry over bookmarks, document properties or links between
+pages, because these can hold text from a redacted page. Your original upload is not changed. At most 50 pages and 1,000
+areas can be redacted per request (`400 too_many_redactions`). Before the result is offered, the server checks that each
+redacted page has no extractable text and no annotations, and fails the job with `export_invalid` if one does. The
+editor's "find and redact" feature searches in the browser and sends the matches as ordinary `redact` areas.
 
 Text can only use characters from the built-in PDF fonts (Latin letters, numbers and common symbols, plus a new line),
 otherwise `400 unsupported_characters`. A comment on a highlight or note may use any characters. Too many points

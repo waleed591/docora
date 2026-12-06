@@ -1,9 +1,9 @@
 # Project status
 
-Last updated after the Edit PDF annotations batch (B5).
+Last updated after the Edit PDF workspace was completed and confirmed on real files.
 
-**Tests.** Frontend: 166 passing (Vitest) with lint, type-check and the production build clean (confirm this number).
-Backend: 344 passing.
+**Tests.** Frontend: 188 passing (Vitest), with lint, type-check and the production build clean. Backend: 352 passing
+(confirm this number on your machine).
 
 ## Working (built, automated tests, and checked in the browser with real files)
 
@@ -45,20 +45,29 @@ Backend: 344 passing.
   Copy all text. Image to text shows your image beside the recognised text.
 - Office source details read from inside the file (title, author, dates, sheets and hidden sheets, slide count, embedded
   images), then the pages of the actual converted PDF.
-- Edit PDF: a zoomable viewer with a thumbnail sidebar, page navigation and full screen; text boxes (size, colour, bold,
-  italic, underline, alignment), lines, arrows, rectangles, ellipses, freehand strokes, an eraser for marks you added,
-  move and resize, undo and redo, and a checked export. Images (PNG, JPG, WebP) can be placed, moved, resized, rotated
-  and cropped, and signatures can be drawn, typed or uploaded and placed the same way. Added items sit on top of the
-  page; text and images already in the PDF are not editable.
+
+**Edit PDF workspace**
+- Viewer: zoom (buttons, presets, Ctrl+wheel), fit width and fit page, page navigation, full screen, thumbnail sidebar,
+  and only the pages near the screen are drawn.
+- Text boxes (size, colour, bold, italic, underline, alignment), lines, arrows, rectangles, ellipses, freehand strokes,
+  an eraser for marks you added, move and resize, undo and redo, and a warning before leaving with unsaved edits.
+- Images (PNG, JPG, WebP) placed, moved, resized, rotated and cropped. Signatures drawn, typed or uploaded, and reused.
+- Real PDF annotations: highlight, underline, strikethrough (snapping to lines of text) with optional comments, and
+  sticky notes.
+- Permanent redaction: drag black boxes (snapping to lines of text or exactly the box you drag). After a confirmation,
+  each redacted page is rebuilt as a picture, and the server checks that no text or annotations remain on it.
+- Find and redact: search every page for a word or phrase, email addresses, phone-like numbers or long numbers, review
+  the matches, and add them as redactions.
+- Watermark and page numbers for the whole document, with live previews of any page, applied when you save, under
+  everything else you add.
+- Password protection on save: the file is encrypted with AES-256 as the very last step and checked before download.
+- A checked export: before a download is offered the server reopens the file, checks the page count, renders the edited
+  pages, confirms annotated pages hold their annotations, confirms redacted pages hold no text, and confirms a protected
+  file is encrypted and opens with its password.
 
 ## Built, awaiting confirmation in the browser
 
-- **Find and redact text:** search every page for a word or phrase, email addresses or long numbers, review the matches,
-  and add them as redactions. Only text in the file's text layer is found. Scans and turned pages are listed as not searched.
-- **Watermark and page numbers inside the editor:** a dialog with live previews, applied to every page when you save, under
-  everything else you add.
 - The typed page-number fallback, shown when page previews can't load.
-- **Protect on save:** a password in the Edit PDF workspace encrypts the saved file with AES-256 as the last step. The server checks that it is encrypted and opens with the password. The result can't be previewed.
 
 ## Not built yet
 
@@ -70,9 +79,9 @@ Backend: 344 passing.
 - All AI tools: summariser, chat with PDF, invoice and contract extraction, comparison, translation, key dates.
 
 **Not on the site yet**
-- Edit PDF: redaction by searching for a word or pattern, a drag-to-crop box for images, fonts other than Helvetica,
-  replacing images that are already in the PDF, and page organisation, watermark, page numbers and passwords inside the
-  editor (they exist as separate tools). See docs/EDITOR_PLAN.md.
+- Edit PDF: a drag-to-crop box for images, fonts other than Helvetica, replacing images that are already in the PDF,
+  editing text that is already in the PDF, free-form (regular expression) search for redaction, and organising pages or
+  removing a password inside the editor (they exist as the separate Organize pages and Unlock tools).
 - Flatten PDF and Repair PDF.
 - Batch OCR.
 - Legacy Office formats (.doc, .xls, .ppt).
@@ -93,6 +102,7 @@ Backend: 344 passing.
 - Only two jobs run at once. OCR and Office conversion are slow, so a few of them can delay every other tool.
 - OCR and Office conversion run as programs started by the main API process, with no sandbox.
 - Run the backend without `--reload` on Windows.
+- Running `npm run build` while `npm run dev` is running corrupts the dev server's cache. Stop it first.
 - Browser extensions such as ad blockers and download managers can block the page from fetching a PDF. Results are
   therefore previewed through server-drawn images, and only the Download button fetches the file itself.
 
@@ -115,7 +125,7 @@ Backend: 344 passing.
 - Unlock only removes a password the user provides. It does not guess or crack passwords.
 - A protected PDF is encrypted, so its result cannot be previewed.
 
-**Edit PDF**
+**Edit PDF: general**
 - Added text uses Helvetica only (with bold and italic), and only Latin letters, numbers and common symbols can be saved.
   Saving is switched off, with a message, while other characters are in a text box.
 - Text and images that are already in the PDF can't be edited. What you add is a layer on top of the page, with text
@@ -129,24 +139,38 @@ Backend: 344 passing.
 - Signatures are pictures, not certified digital signatures. Typed signature styles depend on the fonts on your computer.
 - The images you place stay in your browser until you save, and are then sent through the normal checked upload. They
   are deleted with your other temporary files. If a long session lets them expire, the editor sends them again once.
-- Annotations: highlights, underlines and strikethroughs snap to lines of text only on pages that are not turned, and
-  only for text set horizontally. Elsewhere they mark the box you drag. Snapping follows PDF text boxes, so
-  highlighting part of a word marks the width you dragged. They can't be moved (delete and mark again), while notes can.
-  Up to 200 annotations, 100 boxes in one markup and 2,000 characters per comment. No pop-up notes, replies or squiggly
-  underline.
 - Closing the tab with unsaved edits asks you to confirm. The undo history is in memory.
 - Dragging, drawing and rotating use pointer events, which should also work with touch, but this has not been tried.
 - The text position is accurate to the first line's baseline using the browser's font metrics. On a browser that
   can't measure them, text could sit up to about two points off.
-    Highlights, underlines, strikethroughs and sticky notes are saved as real PDF annotations, with optional comments.
-  Areas can be redacted permanently: the page is rebuilt as a picture with the areas blacked out, after a confirmation,
-  and the server checks that no text or annotations remain on those pages before the download is offered.
-  - Redaction rebuilds each redacted page as a picture (200 DPI, never over 5,000 pixels on the longest side), so none of its
-  text stays selectable and the file can grow. Bookmarks, document properties and links between pages are dropped from the
-  whole file, and annotations and links on redacted pages are removed. Redaction areas can't be moved, only deleted and
-  redrawn. At most 50 pages and 1,000 areas per save. Only the new file is clean: the original upload and any earlier copies
-  still hold the text. Snapping follows PDF text boxes and works on unrotated pages with horizontal text. Elsewhere the
-  area is exactly what you drag. Metadata of embedded files and form fields on non-redacted pages is not inspected.
+
+**Edit PDF: annotations**
+- Highlights, underlines and strikethroughs snap to lines of text only on pages that are not turned, and only for text
+  set horizontally. Elsewhere they mark the box you drag. Snapping follows PDF text boxes, so highlighting part of a word
+  marks the width you dragged. They can't be moved (delete and mark again), while notes can.
+- Up to 200 annotations, 100 boxes in one markup and 2,000 characters per comment. No pop-up notes, replies or squiggly
+  underline.
+
+**Edit PDF: redaction**
+- Redaction rebuilds each redacted page as a picture (200 DPI, never over 5,000 pixels on the longest side), so none of
+  its text stays selectable and the file can grow. Bookmarks, document properties and links between pages are dropped
+  from the whole file, and annotations and links on redacted pages are removed.
+- Redaction areas can't be moved, only deleted and redrawn. At most 50 pages and 1,000 areas per save.
+- Only the new file is clean: the original upload and any earlier copies still hold the text.
+- Snapping follows PDF text boxes and works on unrotated pages with horizontal text. Elsewhere the area is exactly what
+  you drag. Metadata of embedded files and form fields on non-redacted pages is not inspected.
+- Find and redact only finds text in the file's text layer, so scans, pictures of text and turned pages can't be
+  searched (the dialog lists them). A match covers the whole piece of text it falls in, so the black box can be wider
+  than the match. A match split across two lines isn't found. The phone preset also catches some dates. Only plain-text
+  search and the presets are offered, not free regular expressions.
+
+**Edit PDF: stamps and passwords**
+- The watermark and page numbers are not drawn in the editor view, and their previews show the original page without
+  your other edits. They go on every page, with no page-range choice. Whether links and annotations already in your PDF
+  survive stamping depends on the existing Watermark and Page numbers code, and has not been checked beyond the
+  annotations you add.
+- A forgotten password can't be recovered. The password is sent to the server only to encrypt that one file, and is not
+  stored or logged. A protected result can't be previewed on the result screen.
 
 **Previews and Organize**
 - Drag and drop uses the browser's built-in drag, which works with a mouse but not on touch screens. The arrow and
