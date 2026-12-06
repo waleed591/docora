@@ -58,6 +58,7 @@ Backend: 344 passing.
 - **Watermark and page numbers inside the editor:** a dialog with live previews, applied to every page when you save, under
   everything else you add.
 - The typed page-number fallback, shown when page previews can't load.
+- **Protect on save:** a password in the Edit PDF workspace encrypts the saved file with AES-256 as the last step. The server checks that it is encrypted and opens with the password. The result can't be previewed.
 
 ## Not built yet
 

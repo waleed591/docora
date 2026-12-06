@@ -114,20 +114,28 @@ export function simplifyPath(points: readonly Point[], tolerance: number): Point
   return points.filter((_, index) => keep[index] === 1).map((point) => [point[0], point[1]]);
 }
 
-/** Simplifies a path, loosening the tolerance until it fits within max points. */
+/** Simplifies a path so it has at most max points. Very long paths are thinned evenly first, to keep this fast. */
 export function limitPoints(points: readonly Point[], max: number, tolerance: number): Point[] {
+  // Thin an extremely dense path before simplifying. Keeping every Nth point keeps the shape, and the ends are restored below.
+  const cap = max * 8;
+  let source: readonly Point[] = points;
+  if (points.length > cap) {
+    const step = (points.length - 1) / (cap - 1);
+    source = Array.from({ length: cap }, (_, index) => points[Math.round(index * step)]);
+  }
+
   let current = tolerance;
-  let result = simplifyPath(points, current);
-  for (let guard = 0; result.length > max && guard < 40; guard += 1) {
-    current *= 1.6;
-    result = simplifyPath(points, current);
+  let result = simplifyPath(source, current);
+  for (let guard = 0; result.length > max && guard < 12; guard += 1) {
+    current *= 2.5;
+    result = simplifyPath(source, current);
   }
   if (result.length > max) {
     const step = (result.length - 1) / (max - 1);
     const thinned = result;
     result = Array.from({ length: max }, (_, index) => thinned[Math.round(index * step)]);
   }
-  return result;
+  return result.map((point): Point => [point[0], point[1]]);
 }
 
 export function boundsOf(object: ShapeObject): Bounds {

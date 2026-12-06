@@ -228,7 +228,12 @@ offered, the server reopens it, checks the page count, renders every edited page
 page holds at least the annotations it should. If a check fails the job fails with `export_invalid` and nothing is
 offered. A job that saves nothing is refused with `400 nothing_to_save`, and a page beyond the end with
 `400 invalid_page`.
-
+The request may also carry `password` (4 to 128 characters). It can be sent with no objects, and it is applied last, after
+every edit, stamp and redaction have been made and checked: the saved file is encrypted with AES-256 and needs the password
+to open. The server then reopens it and checks that it is encrypted, that an empty password doesn't open it, and that the
+password does, with every page. The password is not stored or logged and is never returned. A blank password or one with
+control characters returns `400 invalid_password`. An encrypted result can't be previewed (`thumbnails` and `text` fail),
+and downloads normally.
 Coordinates are PDF points measured from the top-left of the page **as displayed** (after the page's own rotation),
 and colours are `#rrggbb`. Each object has `type` and `page`, plus:
 

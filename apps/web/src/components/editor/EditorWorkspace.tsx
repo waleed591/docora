@@ -14,6 +14,7 @@ import {
   Highlighter,
   ImagePlus,
   Loader2,
+  Lock,
   Maximize,
   Maximize2,
   Minimize,
@@ -39,6 +40,7 @@ import {
 import { FindRedactDialog, type FoundOnPage } from "@/components/editor/FindRedactDialog";
 import { PageView } from "@/components/editor/PageView";
 import { PropertiesPanel } from "@/components/editor/PropertiesPanel";
+import { ProtectDialog } from "@/components/editor/ProtectDialog";
 import { RedactionDialog } from "@/components/editor/RedactionDialog";
 import { SignatureDialog } from "@/components/editor/SignatureDialog";
 import { StampDialog } from "@/components/editor/StampDialog";
@@ -185,6 +187,8 @@ export function EditorWorkspace() {
   const [findOpen, setFindOpen] = useState(false);
   const [stamps, setStamps] = useState<Stamps>(NO_STAMPS);
   const [stampOpen, setStampOpen] = useState(false);
+  const [password, setPassword] = useState<string | null>(null);
+  const [protectOpen, setProtectOpen] = useState(false);
   const [preview, setPreview] = useState<EditObject | null>(null);
   const [assets, setAssets] = useState<Record<string, Asset>>({});
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -232,9 +236,10 @@ export function EditorWorkspace() {
   const savedPages = pagesWithObjects(exportObjects);
   const unsupportedText = objects.some((object) => object.type === "text" && !isLatinText(object.text));
   const stamping = hasStamps(stamps);
+  const protecting = password !== null;
   const busy = phase.kind === "processing";
   const showResult = phase.kind === "done";
-  const hasUnsaved = (objects.length > 0 || stamping) && !showResult;
+  const hasUnsaved = (objects.length > 0 || stamping || protecting) && !showResult;
 
   /* ---------- layout and zoom ---------- */
 
@@ -638,7 +643,7 @@ export function EditorWorkspace() {
 
   useEffect(() => {
     keyHandlerRef.current = (event) => {
-      if (!hasDoc || showResult || signatureOpen || confirmOpen || findOpen || stampOpen) return;
+      if (!hasDoc || showResult || signatureOpen || confirmOpen || findOpen || stampOpen || protectOpen) return;
       const target = event.target as HTMLElement | null;
       const typing = target !== null && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
       const inObject = target?.closest?.("[data-object-id]") != null;
@@ -698,6 +703,8 @@ export function EditorWorkspace() {
     setFindOpen(false);
     setStampOpen(false);
     setStamps(NO_STAMPS);
+    setProtectOpen(false);
+    setPassword(null);
     clearAssets();
   }
 
@@ -706,13 +713,15 @@ export function EditorWorkspace() {
     if (next === null) resetEditor();
   }
 
-  const canSave = file !== null && (exportObjects.length > 0 || stamping) && !unsupportedText && !redactTooMany && !busy;
+  const canSave =
+    file !== null && (exportObjects.length > 0 || stamping || protecting) && !unsupportedText && !redactTooMany && !busy;
 
   /** Sends the images that are on pages to the server (once each), then starts the edit. */
   async function startSave(target: UploadedFile): Promise<JobInfo> {
     const snapshot = objects;
     const known = assets;
     const stampSnapshot = stamps;
+    const passwordSnapshot = password;
 
     async function attempt(): Promise<JobInfo> {
       for (const assetId of referencedAssetIds(exportable(snapshot))) {
@@ -726,6 +735,7 @@ export function EditorWorkspace() {
         target.id,
         toExport(snapshot, (assetId) => uploadedRef.current.get(assetId) ?? assetId),
         stampSnapshot,
+        passwordSnapshot,
       );
     }
 
@@ -774,6 +784,9 @@ export function EditorWorkspace() {
     redaction.pages.length > 0
       ? `Page${redaction.pages.length === 1 ? "" : "s"} ${describePages(redaction.pages)} ${redaction.pages.length === 1 ? "was" : "were"} rebuilt as ${redaction.pages.length === 1 ? "a picture" : "pictures"}, so the covered text is removed. Look through the file before you share it.`
       : null,
+    protecting
+      ? "It is protected with your password, which can't be recovered if you forget it. It can't be previewed here, but it downloads normally."
+      : null,
   ]
     .filter(Boolean)
     .join(" ");
@@ -813,6 +826,7 @@ export function EditorWorkspace() {
             downloadLabel={`Download ${phase.job.result_name ?? "edited.pdf"}`}
             resetLabel="Edit another PDF"
             onReset={startOver}
+            preview={!protecting}
           />
         </div>
       )}
@@ -859,6 +873,10 @@ export function EditorWorkspace() {
               <ToolbarButton label="Watermark and page numbers" pressed={stamping} onClick={() => setStampOpen(true)} disabled={busy}>
                 <Stamp className="h-4 w-4" aria-hidden />
                 <span className="hidden 2xl:inline">Stamps</span>
+              </ToolbarButton>
+              <ToolbarButton label="Protect with a password" pressed={protecting} onClick={() => setProtectOpen(true)} disabled={busy}>
+                <Lock className="h-4 w-4" aria-hidden />
+                <span className="hidden 2xl:inline">Password</span>
               </ToolbarButton>
               <input
                 ref={imageInputRef}
@@ -931,8 +949,8 @@ export function EditorWorkspace() {
                       ? "Some text has characters that can't be saved yet"
                       : redactTooMany
                         ? `Too many redactions: the limit is ${MAX_REDACT_PAGES} pages and ${MAX_REDACT_RECTS} areas`
-                        : exportObjects.length === 0 && !stamping
-                          ? "Add something, or set a watermark or page numbers, first"
+                        : exportObjects.length === 0 && !stamping && !protecting
+                          ? "Add something, or set a watermark, page numbers or a password, first"
                           : "Save a new PDF with your changes"
                   }
                   className={buttonStyles({ size: "sm" })}
@@ -956,6 +974,17 @@ export function EditorWorkspace() {
                     Change
                   </button>
                   <button type="button" onClick={() => setStamps(NO_STAMPS)} disabled={busy} className="text-muted underline-offset-2 hover:underline disabled:opacity-50">
+                    Remove
+                  </button>
+                </div>
+              )}
+              {protecting && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface-2 px-4 py-2 text-sm">
+                  <span>The saved file will need your password to open.</span>
+                  <button type="button" onClick={() => setProtectOpen(true)} disabled={busy} className="font-medium text-accent-text underline-offset-2 hover:underline disabled:opacity-50">
+                    Change
+                  </button>
+                  <button type="button" onClick={() => setPassword(null)} disabled={busy} className="text-muted underline-offset-2 hover:underline disabled:opacity-50">
                     Remove
                   </button>
                 </div>
@@ -1080,6 +1109,17 @@ export function EditorWorkspace() {
                   setStampOpen(false);
                 }}
                 onClose={() => setStampOpen(false)}
+              />
+            )}
+
+            {protectOpen && (
+              <ProtectDialog
+                hasPassword={protecting}
+                onApply={(next) => {
+                  setPassword(next);
+                  setProtectOpen(false);
+                }}
+                onClose={() => setProtectOpen(false)}
               />
             )}
           </div>

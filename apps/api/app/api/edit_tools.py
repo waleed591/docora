@@ -24,6 +24,7 @@ from app.engines.edit_pdf import (
     validate_output,
 )
 from app.engines.pdf_edit import ensure_latin_text
+from app.engines.protect_edit import protect_in_place, validate_protection
 from app.engines.redact import redact_in_place, validate_redactions
 from app.engines.stamps import NumbersSpec, WatermarkSpec, stamp_pdf
 from app.jobs.manager import JobManager
@@ -178,11 +179,12 @@ class EditRequest(BaseModel):
     objects: list[EditObjectIn] = Field(default_factory=list, max_length=500)
     watermark: WatermarkIn | None = None
     page_numbers: PageNumbersIn | None = None
+    password: str | None = Field(default=None, min_length=4, max_length=128, repr=False)
 
     @model_validator(mode="after")
     def something_to_save(self) -> "EditRequest":
-        if not self.objects and self.watermark is None and self.page_numbers is None:
-            raise ValueError("send at least one object, a watermark or page numbers")
+        if not self.objects and self.watermark is None and self.page_numbers is None and self.password is None:
+            raise ValueError("send at least one object, a watermark, page numbers or a password")
         return self
 
 
@@ -194,6 +196,14 @@ def edit_pdf_route(
 ) -> JobInfo:
     source = _pdf_source(storage, body.file_id)
     total = source.pages or 0
+
+    password = body.password
+    if password is not None and (not password.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in password)):
+        raise AppError(
+            "invalid_password",
+            "Choose a password that isn't blank and has no unusual control characters.",
+            400,
+        )
 
     images_in = [item for item in body.objects if isinstance(item, ImageIn)]
     image_ids = list(dict.fromkeys(item.file_id for item in images_in))
@@ -303,10 +313,10 @@ def edit_pdf_route(
             "The drawings are too detailed to save. Remove some strokes or draw them more simply.",
             400,
         )
-    if not objects and not redactions and not stamping:
+    if not objects and not redactions and not stamping and password is None:
         raise AppError(
             "nothing_to_save",
-            "Add some text, drawings, images, annotations, redactions, a watermark or page numbers before saving.",
+            "Add some text, drawings, images, annotations, redactions, stamps or a password before saving.",
             400,
         )
 
@@ -330,11 +340,15 @@ def edit_pdf_route(
                 if stamping:
                     edited = sorted(set(edited) | set(range(1, total + 1)))
                 if redactions:
-                    redact_in_place(out_path, redactions)  # last, so it also covers everything added on those pages
+                    redact_in_place(out_path, redactions)  # so it also covers everything added on those pages
                     edited = sorted(set(edited) | set(redactions))
                 validate_output(out_path, total, edited, minimums)
                 if redactions:
                     validate_redactions(out_path, sorted(redactions))
+                if password is not None:
+                    # Last of all, once the file has been checked, because an encrypted file can't be inspected.
+                    protect_in_place(out_path, password)
+                    validate_protection(out_path, password, total)
         except Exception:
             out_path.unlink(missing_ok=True)
             raise
