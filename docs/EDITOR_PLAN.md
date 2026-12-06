@@ -59,7 +59,7 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 | B3 | Text styling (size, colour, bold, italic, underline, alignment), line, arrow, rectangle, ellipse, freehand, eraser for your own marks, move and resize | Working |
 | B4 | Images (insert, move, resize, rotate, crop in the panel) and signatures (draw, type, upload) | Working |
 | B5 | Real annotations: highlight, underline, strikethrough, sticky notes and comments | Working |
-| B6 | Redaction (done). Password protection and removal, watermark and page numbers inside the editor (not started) | Partial: redaction is Working. The rest is not started |
+| B6 | Redaction, search-based redaction, watermark and page numbers inside the editor (built). Password protection inside the editor (not started) | Partial: redaction is Working. Search-based redaction, watermark and page numbers are built, awaiting test |
 ## Feature checklist
 
 ### Preview engine and page selection
@@ -166,7 +166,9 @@ but not yet confirmed in the browser on real files), **Working** (tested, and co
 | Redaction: the covered text is absent from the saved file, checked by the server before download | Working |
 | Redaction: selecting and deleting areas, eraser, undo and redo | Working |
 | Redaction: move an area | Not supported: delete it and draw it again |
-| Redaction by searching for a word or pattern | Not started | |
+| | Redaction by searching for a word, phrase, email address or long number across all pages | Built, awaiting test |
+| Watermark inside the editor, with a live preview of any page | Built, awaiting test |
+| Page numbers inside the editor, with a live preview of any page | Built, awaiting test | | |
 | Password protection, and removal with the password | Working as separate tools (Protect, Unlock). Not inside the editor yet (B6) |
 | Watermark and page numbers | Working as separate tools with live previews. Not inside the editor yet (B6) |
 

@@ -1,8 +1,9 @@
+import tempfile
 from pathlib import Path
 from typing import Annotated, Literal, Union
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.api.pdf_tools import _pdf_source
 from app.api.tools import IMAGE_KINDS
@@ -22,7 +23,9 @@ from app.engines.edit_pdf import (
     normalize_text,
     validate_output,
 )
+from app.engines.pdf_edit import ensure_latin_text
 from app.engines.redact import redact_in_place, validate_redactions
+from app.engines.stamps import NumbersSpec, WatermarkSpec, stamp_pdf
 from app.jobs.manager import JobManager
 from app.schemas import JobInfo, job_to_info
 from app.storage.local import LocalStorage, StoredFile
@@ -155,9 +158,32 @@ EditObjectIn = Annotated[
 ]
 
 
+class WatermarkIn(BaseModel):
+    text: str = Field(min_length=1, max_length=60)
+    layout: Literal["diagonal", "horizontal"] = "diagonal"
+    size: Literal["small", "medium", "large"] = "medium"
+    color: Literal["grey", "red", "blue"] = "grey"
+    opacity: int = Field(default=30, ge=10, le=100)
+
+
+class PageNumbersIn(BaseModel):
+    position: Literal["bottom-left", "bottom-center", "bottom-right", "top-left", "top-center", "top-right"] = "bottom-center"
+    format: Literal["number", "page_n", "page_n_of_total", "n_of_total"] = "number"
+    start: int = Field(default=1, ge=1, le=9999)
+    skip_first: bool = False
+
+
 class EditRequest(BaseModel):
     file_id: str
-    objects: list[EditObjectIn] = Field(min_length=1, max_length=500)
+    objects: list[EditObjectIn] = Field(default_factory=list, max_length=500)
+    watermark: WatermarkIn | None = None
+    page_numbers: PageNumbersIn | None = None
+
+    @model_validator(mode="after")
+    def something_to_save(self) -> "EditRequest":
+        if not self.objects and self.watermark is None and self.page_numbers is None:
+            raise ValueError("send at least one object, a watermark or page numbers")
+        return self
 
 
 @router.post("/edit-pdf", response_model=JobInfo, status_code=202)
@@ -181,6 +207,22 @@ def edit_pdf_route(
     for stored in stored_images.values():
         if stored.kind not in IMAGE_KINDS:
             raise AppError("wrong_file_type", f"\u201c{stored.name}\u201d is not a JPG, PNG or WebP image.", 400)
+
+    watermark: WatermarkSpec | None = None
+    if body.watermark is not None:
+        watermark_text = " ".join(body.watermark.text.split())
+        if not watermark_text:
+            raise AppError("invalid_text", "Enter the watermark text.", 400)
+        ensure_latin_text(watermark_text)
+        watermark = WatermarkSpec(
+            watermark_text, body.watermark.layout, body.watermark.size, body.watermark.color, body.watermark.opacity
+        )
+    numbers: NumbersSpec | None = None
+    if body.page_numbers is not None:
+        numbers = NumbersSpec(
+            body.page_numbers.position, body.page_numbers.format, body.page_numbers.start, body.page_numbers.skip_first
+        )
+    stamping = watermark is not None or numbers is not None
 
     objects: list[EditObject] = []
     redactions: dict[int, list[tuple[float, float, float, float]]] = {}
@@ -261,8 +303,12 @@ def edit_pdf_route(
             "The drawings are too detailed to save. Remove some strokes or draw them more simply.",
             400,
         )
-    if not objects and not redactions:
-        raise AppError("nothing_to_save", "Add some text, drawings, images, annotations or redactions before saving.", 400)
+    if not objects and not redactions and not stamping:
+        raise AppError(
+            "nothing_to_save",
+            "Add some text, drawings, images, annotations, redactions, a watermark or page numbers before saving.",
+            400,
+        )
 
     input_path = storage.data_path("uploads", source.id)
     out_name = f"{Path(source.name).stem or 'document'}-edited.pdf"
@@ -273,14 +319,22 @@ def edit_pdf_route(
         out_id = storage.new_id()
         out_path = storage.data_path("results", out_id)
         try:
-            minimums = min_annotation_counts(input_path, surviving) if surviving else None
-            edited = apply_edits(input_path, out_path, objects)
-            if redactions:
-                redact_in_place(out_path, redactions)  # last, so it also covers everything added on those pages
-                edited = sorted(set(edited) | set(redactions))
-            validate_output(out_path, total, edited, minimums)
-            if redactions:
-                validate_redactions(out_path, sorted(redactions))
+            with tempfile.TemporaryDirectory(prefix="docora-edit-", ignore_cleanup_errors=True) as scratch:
+                base = input_path
+                if stamping:
+                    # The watermark and page numbers go on first, so everything else is placed on top of them.
+                    base = Path(scratch) / "stamped.pdf"
+                    stamp_pdf(input_path, base, watermark, numbers)
+                minimums = min_annotation_counts(base, surviving) if surviving else None
+                edited = apply_edits(base, out_path, objects)
+                if stamping:
+                    edited = sorted(set(edited) | set(range(1, total + 1)))
+                if redactions:
+                    redact_in_place(out_path, redactions)  # last, so it also covers everything added on those pages
+                    edited = sorted(set(edited) | set(redactions))
+                validate_output(out_path, total, edited, minimums)
+                if redactions:
+                    validate_redactions(out_path, sorted(redactions))
         except Exception:
             out_path.unlink(missing_ok=True)
             raise

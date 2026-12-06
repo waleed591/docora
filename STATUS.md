@@ -3,7 +3,7 @@
 Last updated after the Edit PDF annotations batch (B5).
 
 **Tests.** Frontend: 166 passing (Vitest) with lint, type-check and the production build clean (confirm this number).
-Backend: 334 passing.
+Backend: 344 passing.
 
 ## Working (built, automated tests, and checked in the browser with real files)
 
@@ -53,6 +53,10 @@ Backend: 334 passing.
 
 ## Built, awaiting confirmation in the browser
 
+- **Find and redact text:** search every page for a word or phrase, email addresses or long numbers, review the matches,
+  and add them as redactions. Only text in the file's text layer is found. Scans and turned pages are listed as not searched.
+- **Watermark and page numbers inside the editor:** a dialog with live previews, applied to every page when you save, under
+  everything else you add.
 - The typed page-number fallback, shown when page previews can't load.
 
 ## Not built yet

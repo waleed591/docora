@@ -217,7 +217,12 @@ rotation already applied. An area outside the image returns `400 invalid_crop`.
 
 ### Edit PDF
 
-`POST /api/tools/edit-pdf` with `{ "file_id": "…", "objects": [ … ] }` (1 to 500 objects). It starts a job and returns
+`POST /api/tools/edit-pdf` with `{ "file_id": "…", "objects": [ … ] }` (upto 500 objects).The request may also carry `watermark` (`text` 1 to 60 Latin characters, `layout` `diagonal` or `horizontal`, `size`
+`small`, `medium` or `large`, `color` `grey`, `red` or `blue`, `opacity` 10 to 100) and `page_numbers` (`position`,
+`format`, `start` 1 to 9999 and `skip_first`, with the same values as the Page numbers tool). Either one, or both, can be
+sent with no objects. They are applied to every page first, using the same code as the Watermark and Page numbers tools,
+and every other edit is placed on top of them. A request with no objects, no watermark and no page numbers is refused
+with `422`. A blank watermark returns `400 invalid_text`, and other scripts `400 unsupported_characters`. It starts a job and returns
 `<name>-edited.pdf`. Original pages are kept as they are, and only the pages you edited are touched. Before the result is
 offered, the server reopens it, checks the page count, renders every edited page (up to 25) and confirms every annotated
 page holds at least the annotations it should. If a check fails the job fails with `export_invalid` and nothing is

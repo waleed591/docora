@@ -24,7 +24,9 @@ import {
   Pencil,
   Redo2,
   Save,
+  Search,
   Square,
+  Stamp,
   StickyNote,
   Strikethrough,
   Type,
@@ -34,10 +36,12 @@ import {
   ZoomOut,
   type LucideIcon,
 } from "lucide-react";
+import { FindRedactDialog, type FoundOnPage } from "@/components/editor/FindRedactDialog";
 import { PageView } from "@/components/editor/PageView";
 import { PropertiesPanel } from "@/components/editor/PropertiesPanel";
 import { RedactionDialog } from "@/components/editor/RedactionDialog";
 import { SignatureDialog } from "@/components/editor/SignatureDialog";
+import { StampDialog } from "@/components/editor/StampDialog";
 import { ThumbnailSidebar } from "@/components/editor/ThumbnailSidebar";
 import { ResultCard } from "@/components/tools/ResultCard";
 import { SingleFileUpload } from "@/components/tools/SingleFileUpload";
@@ -92,6 +96,7 @@ import {
   type ShapeDraft,
 } from "@/lib/editor/objects";
 import { MAX_REDACT_PAGES, MAX_REDACT_RECTS, chunkRects, describePages, redactionTotals } from "@/lib/editor/redact";
+import { NO_STAMPS, describeStamps, hasStamps, type Stamps } from "@/lib/editor/stamps";
 import { isLatinText } from "@/lib/editor/text-rules";
 import type { EditObject, MarkupKind, Rect4, Tool } from "@/lib/editor/types";
 import { canRedo, canUndo, commit, createHistory, redo, replace, undo, type History } from "@/lib/history";
@@ -177,6 +182,9 @@ export function EditorWorkspace() {
   const [markColors, setMarkColors] = useState<Record<MarkupKind, string>>(MARK_COLORS);
   const [redactSnap, setRedactSnap] = useState(true);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [stamps, setStamps] = useState<Stamps>(NO_STAMPS);
+  const [stampOpen, setStampOpen] = useState(false);
   const [preview, setPreview] = useState<EditObject | null>(null);
   const [assets, setAssets] = useState<Record<string, Asset>>({});
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -223,9 +231,10 @@ export function EditorWorkspace() {
   const flattenedAnnotations = countAnnotations(exportObjects.filter((object) => redaction.pages.includes(object.page)));
   const savedPages = pagesWithObjects(exportObjects);
   const unsupportedText = objects.some((object) => object.type === "text" && !isLatinText(object.text));
+  const stamping = hasStamps(stamps);
   const busy = phase.kind === "processing";
   const showResult = phase.kind === "done";
-  const hasUnsaved = objects.length > 0 && !showResult;
+  const hasUnsaved = (objects.length > 0 || stamping) && !showResult;
 
   /* ---------- layout and zoom ---------- */
 
@@ -527,6 +536,39 @@ export function EditorWorkspace() {
     [apply, objects],
   );
 
+  /** Turns the matches ticked in the Find and redact dialog into redactions, as one undo step. */
+  const handleAddFound = useCallback(
+    (found: FoundOnPage[]): string | null => {
+      if (found.length === 0) return "Tick at least one match to redact.";
+      const byPage = new Map<number, Rect4[]>();
+      for (const entry of found) {
+        const list = byPage.get(entry.page) ?? [];
+        list.push(entry.rect);
+        byPage.set(entry.page, list);
+      }
+      const groups: Array<{ page: number; rects: Rect4[] }> = [];
+      for (const [page, rects] of byPage) {
+        for (const group of chunkRects(rects)) groups.push({ page, rects: group });
+      }
+      const totals = redactionTotals(objects);
+      const pagesAfter = new Set([...totals.pages, ...byPage.keys()]).size;
+      if (objects.length + groups.length > MAX_OBJECTS) return `You can add up to ${MAX_OBJECTS} items. Untick some matches, or delete items first.`;
+      if (pagesAfter > MAX_REDACT_PAGES || totals.rects + found.length > MAX_REDACT_RECTS) {
+        return `You can redact up to ${MAX_REDACT_PAGES} pages and ${MAX_REDACT_RECTS} areas at a time. Untick some matches.`;
+      }
+      const ids = groups.map(() => newId("redact"));
+      apply((list) => [...list, ...groups.map((group, index) => newRedactObject(ids[index], group.page, group.rects))]);
+      setSelectedId(null);
+      setTool("select");
+      setFindOpen(false);
+      setNotice(
+        `Added ${found.length} redaction area${found.length === 1 ? "" : "s"} on ${byPage.size} page${byPage.size === 1 ? "" : "s"}. Check them on the pages before you save.`,
+      );
+      return null;
+    },
+    [apply, objects],
+  );
+
   const handlePlaceNote = useCallback(
     (page: number, x: number, y: number) => {
       if (objects.length >= MAX_OBJECTS || countAnnotations(objects) >= MAX_ANNOTATIONS) {
@@ -596,7 +638,7 @@ export function EditorWorkspace() {
 
   useEffect(() => {
     keyHandlerRef.current = (event) => {
-      if (!hasDoc || showResult || signatureOpen || confirmOpen) return;
+      if (!hasDoc || showResult || signatureOpen || confirmOpen || findOpen || stampOpen) return;
       const target = event.target as HTMLElement | null;
       const typing = target !== null && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
       const inObject = target?.closest?.("[data-object-id]") != null;
@@ -653,6 +695,9 @@ export function EditorWorkspace() {
     setNotice(null);
     setSignatureOpen(false);
     setConfirmOpen(false);
+    setFindOpen(false);
+    setStampOpen(false);
+    setStamps(NO_STAMPS);
     clearAssets();
   }
 
@@ -661,12 +706,13 @@ export function EditorWorkspace() {
     if (next === null) resetEditor();
   }
 
-  const canSave = file !== null && exportObjects.length > 0 && !unsupportedText && !redactTooMany && !busy;
+  const canSave = file !== null && (exportObjects.length > 0 || stamping) && !unsupportedText && !redactTooMany && !busy;
 
   /** Sends the images that are on pages to the server (once each), then starts the edit. */
   async function startSave(target: UploadedFile): Promise<JobInfo> {
     const snapshot = objects;
     const known = assets;
+    const stampSnapshot = stamps;
 
     async function attempt(): Promise<JobInfo> {
       for (const assetId of referencedAssetIds(exportable(snapshot))) {
@@ -676,7 +722,11 @@ export function EditorWorkspace() {
         const uploaded = await uploadAsset(asset);
         uploadedRef.current.set(assetId, uploaded.id);
       }
-      return startEdit(target.id, toExport(snapshot, (assetId) => uploadedRef.current.get(assetId) ?? assetId));
+      return startEdit(
+        target.id,
+        toExport(snapshot, (assetId) => uploadedRef.current.get(assetId) ?? assetId),
+        stampSnapshot,
+      );
     }
 
     try {
@@ -716,11 +766,17 @@ export function EditorWorkspace() {
   const visiblePages =
     layout.tops.length === 0 ? [] : Array.from({ length: lastVisible - firstVisible + 1 }, (_, index) => firstVisible + index);
 
-  const resultMessage =
-    `${describeCounts({ ...counts, annotations: annotationCount, redactions: redactionCount })} added on ${savedPages.length} page${savedPages.length === 1 ? "" : "s"}. It passed its integrity check.` +
-    (redaction.pages.length > 0
-      ? ` Page${redaction.pages.length === 1 ? "" : "s"} ${describePages(redaction.pages)} ${redaction.pages.length === 1 ? "was" : "were"} rebuilt as ${redaction.pages.length === 1 ? "a picture" : "pictures"}, so the covered text is removed. Look through the file before you share it.`
-      : "");
+  const added = describeCounts({ ...counts, annotations: annotationCount, redactions: redactionCount });
+  const resultMessage = [
+    added !== "nothing" ? `${added} added on ${savedPages.length} page${savedPages.length === 1 ? "" : "s"}.` : null,
+    stamping ? `Added to every page: ${describeStamps(stamps)}.` : null,
+    "It passed its integrity check.",
+    redaction.pages.length > 0
+      ? `Page${redaction.pages.length === 1 ? "" : "s"} ${describePages(redaction.pages)} ${redaction.pages.length === 1 ? "was" : "were"} rebuilt as ${redaction.pages.length === 1 ? "a picture" : "pictures"}, so the covered text is removed. Look through the file before you share it.`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <div className="space-y-4">
@@ -788,6 +844,9 @@ export function EditorWorkspace() {
                   {(entry === "select" || entry === "text") && <span className="hidden 2xl:inline">{entry === "select" ? "Select" : "Add text"}</span>}
                 </ToolbarButton>
               ))}
+              <ToolbarButton label="Find and redact text" onClick={() => setFindOpen(true)} disabled={busy}>
+                <Search className="h-4 w-4" aria-hidden />
+              </ToolbarButton>
               <Divider />
               <ToolbarButton label="Insert image" onClick={() => imageInputRef.current?.click()} disabled={busy}>
                 <ImagePlus className="h-4 w-4" aria-hidden />
@@ -796,6 +855,10 @@ export function EditorWorkspace() {
               <ToolbarButton label="Add signature" onClick={() => setSignatureOpen(true)} disabled={busy}>
                 <FileSignature className="h-4 w-4" aria-hidden />
                 <span className="hidden 2xl:inline">Signature</span>
+              </ToolbarButton>
+              <ToolbarButton label="Watermark and page numbers" pressed={stamping} onClick={() => setStampOpen(true)} disabled={busy}>
+                <Stamp className="h-4 w-4" aria-hidden />
+                <span className="hidden 2xl:inline">Stamps</span>
               </ToolbarButton>
               <input
                 ref={imageInputRef}
@@ -868,8 +931,8 @@ export function EditorWorkspace() {
                       ? "Some text has characters that can't be saved yet"
                       : redactTooMany
                         ? `Too many redactions: the limit is ${MAX_REDACT_PAGES} pages and ${MAX_REDACT_RECTS} areas`
-                        : exportObjects.length === 0
-                          ? "Add some text, drawings, images, annotations or redactions first"
+                        : exportObjects.length === 0 && !stamping
+                          ? "Add something, or set a watermark or page numbers, first"
                           : "Save a new PDF with your changes"
                   }
                   className={buttonStyles({ size: "sm" })}
@@ -885,6 +948,17 @@ export function EditorWorkspace() {
                 <p role="status" className="border-b border-border bg-accent-soft px-4 py-2 text-sm">
                   Click on a page where you want {pending.kind === "signature" ? "your signature" : `"${pending.name}"`}. Press Escape to cancel.
                 </p>
+              )}
+              {stamping && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface-2 px-4 py-2 text-sm">
+                  <span>On save, added to every page: {describeStamps(stamps)}.</span>
+                  <button type="button" onClick={() => setStampOpen(true)} disabled={busy} className="font-medium text-accent-text underline-offset-2 hover:underline disabled:opacity-50">
+                    Change
+                  </button>
+                  <button type="button" onClick={() => setStamps(NO_STAMPS)} disabled={busy} className="text-muted underline-offset-2 hover:underline disabled:opacity-50">
+                    Remove
+                  </button>
+                </div>
               )}
               {busy && (
                 <p role="status" className="border-b border-border bg-surface-2 px-4 py-2 text-sm">
@@ -991,6 +1065,21 @@ export function EditorWorkspace() {
                 flattenedAnnotations={flattenedAnnotations}
                 onConfirm={runSave}
                 onClose={() => setConfirmOpen(false)}
+              />
+            )}
+
+            {findOpen && <FindRedactDialog doc={doc} onAdd={handleAddFound} onClose={() => setFindOpen(false)} />}
+
+            {stampOpen && file && (
+              <StampDialog
+                fileId={file.id}
+                pageCount={doc.pageCount}
+                stamps={stamps}
+                onApply={(next) => {
+                  setStamps(next);
+                  setStampOpen(false);
+                }}
+                onClose={() => setStampOpen(false)}
               />
             )}
           </div>

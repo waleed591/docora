@@ -1,9 +1,10 @@
 import { postJson, uploadFile, type JobInfo, type UploadedFile } from "@/lib/api";
 import type { Asset } from "@/lib/editor/assets";
 import type { ExportObject } from "@/lib/editor/objects";
+import { NO_STAMPS, toStampRequest, type Stamps } from "@/lib/editor/stamps";
 
-export function startEdit(fileId: string, objects: ExportObject[]): Promise<JobInfo> {
-  return postJson("/api/tools/edit-pdf", { file_id: fileId, objects });
+export function startEdit(fileId: string, objects: ExportObject[], stamps: Stamps = NO_STAMPS): Promise<JobInfo> {
+  return postJson("/api/tools/edit-pdf", { file_id: fileId, objects, ...toStampRequest(stamps) });
 }
 
 /** Sends an image the editor holds in the browser to the server, through the normal checked upload. */

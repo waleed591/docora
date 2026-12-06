@@ -1,5 +1,6 @@
 import { loadPdfJs, PDFJS_BASE } from "@/lib/pdf/loader";
 import type { PdfDocument, PdfLoadingTask } from "@/lib/pdf/types"; import { TEXT_ASCENT, TEXT_DESCENT, type TextBox } from "@/lib/editor/markup";
+import type { TextItem } from "@/lib/editor/search-redact";
 
 export type Rotation = 0 | 90 | 180 | 270;
 
@@ -152,6 +153,37 @@ export class PreviewDocument {
         if (boxes.length >= maxBoxes) break;
       }
       return boxes;
+    } finally {
+      page.cleanup();
+    }
+  }
+
+    /**
+   * The pieces of text on a page, in PDF points from the top-left of the page as displayed, with their words.
+   * Turned pages give no pieces, because their positions can't be trusted.
+   */
+  async textItems(pageNumber: number): Promise<{ items: TextItem[]; turned: boolean }> {
+    const maxItems = 20_000;
+    const page = await this.pdf.getPage(pageNumber);
+    try {
+      if (page.rotate % 360 !== 0) return { items: [], turned: true };
+      const viewport = page.getViewport({ scale: 1, rotation: 0 });
+      const content = await page.getTextContent();
+      const items: TextItem[] = [];
+      for (const item of content.items) {
+        const transform = item.transform;
+        if (!item.str || item.str.trim() === "" || !transform || transform.length < 6) continue;
+        const [a, b, , d, e, f] = transform;
+        const width = item.width ?? 0;
+        if (width <= 0 || a <= 0 || Math.abs(b) > 0.05 * Math.abs(a)) continue;
+        const height = Math.abs(d) || item.height || 0;
+        if (height <= 0) continue;
+        const [x0, y0] = viewport.convertToViewportPoint(e, f + TEXT_ASCENT * height);
+        const [x1, y1] = viewport.convertToViewportPoint(e + width, f - TEXT_DESCENT * height);
+        items.push({ str: item.str, x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) });
+        if (items.length >= maxItems) break;
+      }
+      return { items, turned: false };
     } finally {
       page.cleanup();
     }
