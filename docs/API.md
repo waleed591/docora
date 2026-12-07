@@ -238,6 +238,7 @@ and colours are `#rrggbb`. Each object has `type` and `page`, plus:
 | `highlight`, `underline`, `strikeout` | `color`, `rects` (1 to 100 rectangles as `[x0, y0, x1, y1]` in points from the top-left of the page as displayed, each at least 0.5 points wide and tall), `comment` (optional, up to 2,000 characters). Saved as a real PDF annotation with `QuadPoints`, so other viewers show it as a highlight, underline or strikethrough. A highlight blends with the text beneath it (multiply) |
 | `note` | `x`, `y` (top-left of the 20 point icon), `text` (up to 2,000 characters; a note with nothing written is left out), `color`. Saved as a real PDF sticky note (`Text` annotation) |
 | `redact` | `rects` (1 to 100 rectangles as `[x0, y0, x1, y1]`, each at least 0.5 points wide and tall). **Permanent.** See below |
+| `flatten-pdf` | `file_id`, `dpi` (`150`, `200` or `300`, default 200) | `<name>-flattened.pdf`. Every page is drawn at that resolution, with annotations and form fields, and rebuilt as a picture, so no text or annotations remain (checked before download). Up to 100 pages (`too_many_pages_for_flatten`) |
 
 The request may also carry `watermark` (`text` 1 to 60 Latin characters, `layout` `diagonal` or `horizontal`, `size`
 `small`, `medium` or `large`, `color` `grey`, `red` or `blue`, `opacity` 10 to 100) and `page_numbers` (`position`,

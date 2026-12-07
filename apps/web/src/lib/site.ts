@@ -1,6 +1,6 @@
 
 import {
-  ArrowUpDown, CalendarDays, LayoutGrid, PenLine, Crop, Droplets, Eraser, FileImage, FileOutput,
+  ArrowUpDown, CalendarDays, LayoutGrid, Layers, PenLine, Crop, Droplets, Eraser, FileImage, FileOutput,
   FileSearch, FileSpreadsheet, FileText, FileX, GitCompare, Hash,
   Image as ImageIcon, Info, Languages, Lock, Maximize2, Merge, MessageSquare,
   Minimize2, Presentation, Receipt, RefreshCw, RotateCw, ScanText, Scissors,
@@ -57,6 +57,7 @@ const ALL_TOOLS: Tool[] = [
     true
   ),
   t("edit-pdf", "Edit PDF", "View your PDF and add text, shapes, drawings, images and signatures on any page.", PenLine, "PDF tools", true),
+  t("flatten-pdf", "Flatten PDF", "Turn pages into pictures so comments and forms can't be changed.", Layers, "PDF tools"),
   t("protect-pdf", "Protect PDF", "Lock a PDF with a password.", Lock, "PDF tools"),
   t("unlock-pdf", "Unlock PDF", "Remove a password from a PDF you have access to.", Unlock, "PDF tools"),
   t("watermark-pdf", "Add watermark", "Stamp text or an image on every page.", Droplets, "PDF tools"),
@@ -105,7 +106,7 @@ const LIVE_SLUGS = new Set([
   "merge-pdf", "split-pdf", "compress-pdf",
   "pdf-to-jpg", "pdf-to-png", "jpg-to-pdf", "png-to-pdf",
   "jpg-to-png", "png-to-jpg", "webp-convert",
-  "rotate-pdf", "organize-pages", "edit-pdf", "delete-pages",
+  "rotate-pdf", "organize-pages", "edit-pdf", "flatten-pdf", "delete-pages",
   "extract-pages", "reorder-pages", "page-numbers", "watermark-pdf",
   "protect-pdf", "unlock-pdf", "pdf-metadata", "ocr-pdf",
   "searchable-pdf", "image-to-text", "word-to-pdf", "excel-to-pdf",

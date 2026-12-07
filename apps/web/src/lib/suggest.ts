@@ -44,7 +44,7 @@ const SINGLE_PDF = [
   "delete-pages",
   "extract-pages",
   "reorder-pages",
-  "organize-pages",
+  "organize-pages", "edit-pdf", "flatten-pdf",
   "page-numbers",
   "watermark-pdf",
   "protect-pdf",
