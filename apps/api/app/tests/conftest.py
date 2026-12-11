@@ -12,15 +12,18 @@ from app.main import app
 from app.storage.local import LocalStorage
 
 
+
 @pytest.fixture
 def settings(tmp_path) -> Settings:
     return Settings(
         data_dir=tmp_path / "data",
+        ai_provider="mock",
         max_upload_mb=1,
         max_pdf_pages=50,
         max_total_pages=60,
-        rate_limit_enabled=False,  # the abuse-protection tests switch it on
+        rate_limit_enabled=False,
     )
+
 
 
 @pytest.fixture

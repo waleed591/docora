@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000"
     data_dir: Path = Path("./data")
     ai_provider: str = "mock"
+    gemini_api_key: str | None = None
+    gemini_model: str = ""
+    gemini_timeout_seconds: int = 60
+    ai_daily_call_limit: int = 200
 
     # Upload and processing limits
     max_upload_mb: int = 25

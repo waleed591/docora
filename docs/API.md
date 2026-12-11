@@ -280,6 +280,21 @@ Text can only use characters from the built-in PDF fonts (Latin letters, numbers
 otherwise `400 unsupported_characters`. A comment on a highlight or note may use any characters. Too many points
 returns `400 too_many_points`.
 
+### AI tools
+
+| Route | Body | Result |
+| --- | --- | --- |
+| `POST /api/tools/ai/summarize` | `file_id` (a PDF), `length` (`short`, `medium`, `long`), `consent` (must be `true`) | `{ "summary", "provider", "pages_used", "pages_total", "chars_sent", "truncated" }`. A direct response, not a job. Reads up to 50 pages and about 60,000 characters (`truncated` says if that cut the document short). `400 consent_required` without consent, `422 no_text_found` for a PDF with no text layer, `503 ai_unavailable` if the configured provider isn't available |
+| `POST /api/tools/ai/chat` | `file_id`, `question` (1 to 1,000 characters), `history` (up to 20 earlier `{ role: "user" or "assistant", text }` turns, of which the last 6 are used), `consent` (`true`), `consent_provider` | `{ "answer", "cited_pages", "provider", "label", "pages_used", "pages_total", "chars_sent", "truncated" }`. Stateless: the document text (up to 50 pages and about 60,000 characters) is read and sent again for every question. `cited_pages` lists the pages the answer cites as `[p. N]`, keeping only real ones. `400 consent_required`, `400 empty_question`, `422 no_text_found`, `429 ai_daily_limit`, `503 ai_unavailable` or `ai_busy` |
+| `GET /api/tools/ai/info` | none | `{ "provider", "label", "external" }`: the active provider, and whether the text leaves the server |
+| `POST /api/tools/extract-key-info` | `file_id` | `{ "dates", "amounts", "capped", "pages_scanned", "pages_total", "truncated" }`, each item `{ "text", "page", "context" }`. Pattern matching on the server, no AI and no outside call. Up to 100 pages. `422 no_text_found` for a PDF with no text layer |
+| `POST /api/tools/ai/extract` | `file_id`, `kind` (`invoice` or `contract`), `consent` (`true`), `consent_provider` | `{ "kind", "fields": [ { "key", "label", "value", "page" } ], "line_items": [ { "description", "quantity", "unit_price", "amount" } ], "provider", "label", "pages_used", "pages_total", "chars_sent", "truncated" }`. A fixed list of fields per kind. `value` is null when the document doesn't state it, and `page` is only kept if it is a real page of the document. Line items are for invoices. The built-in provider finds only labelled fields. `400 consent_required`, `422 no_text_found`, `502 ai_failed` |
+| `POST /api/tools/ai/translate` | `file_id`, `target` (one of 15 language codes), `first_page` (default 1), `last_page` (optional), `consent`, `consent_provider` | `{ "translation", "target", "target_name", "provider", "label", "first_page", "last_page", "pages_total", "chars_sent", "truncated" }`. Up to 10 pages and 15,000 characters per request, with `[Page N]` markers kept. `503 translation_needs_ai` with the built-in provider, `400 invalid_page`, `400 consent_required`, `422 no_text_found` |
+| `POST /api/tools/compare-pdfs` | `file_id_a`, `file_id_b` | `{ "changes": [ { "kind": "changed", "removed" or "added", "before": { "text", "pages" } or null, "after": ... } ], "same_sentences", "removed_sentences", "added_sentences", "similarity", "capped", "pages_a", "pages_b", "name_a", "name_b", "truncated", "max_pages" }`. A sentence-by-sentence text comparison on the server, with no AI and no outside call. Up to 100 pages and 4,000 sentences per file, and 300 changes listed. `422 no_text_found` |
+
+The `mock` provider (the `AI_PROVIDER` default) is a basic extractive summariser that runs on the server and sends nothing
+outside it. Real AI services are separate providers behind the same interface.
+
 ### Information routes
 
 These are `GET` routes that return facts about an uploaded file, and they are not jobs.

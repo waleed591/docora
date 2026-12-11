@@ -92,21 +92,20 @@ const ALL_TOOLS: Tool[] = [
   t("extract-tables", "Extract tables", "Detect tables and export them.", Table, "OCR"),
 
   // AI tools
-  t("chat-with-pdf", "Chat with PDF", "Ask questions and get answers from your document.", MessageSquare, "AI tools", true),
+  t("chat-pdf", "Chat with PDF", "Ask questions about a document and get answers with page citations.", MessageSquare, "AI tools"),
   t("summarise-pdf", "AI summariser", "Get the key points of long documents.", Sparkles, "AI tools"),
-  t("extract-invoice", "Invoice extraction", "Pull supplier, totals and line items.", Receipt, "AI tools"),
-  t("extract-contract", "Contract extraction", "Find parties, terms and obligations.", ScrollText, "AI tools"),
-  t("compare-documents", "Compare documents", "See what changed between two versions.", GitCompare, "AI tools"),
-  t("translate-document", "Translate document", "Translate document text.", Languages, "AI tools"),
-  t("key-dates", "Dates and figures", "Surface important dates, amounts and names.", CalendarDays, "AI tools"),
-];
+  t("extract-invoice", "Invoice data extraction", "Pull the number, dates, totals and line items out of an invoice.", Receipt, "AI tools"),
+  t("extract-contract", "Contract analysis", "Pull out the parties, dates, term, termination and key clauses.", ScrollText, "AI tools"),
+  t("compare-pdfs", "Compare PDFs", "See what changed between two versions, sentence by sentence.", GitCompare, "AI tools"),
+  t("translate-pdf", "Translate PDF", "Translate the text of a PDF into another language.", Languages, "AI tools"),
+  t("key-info", "Key dates and amounts", "List the dates and currency amounts in a PDF, with their pages.", CalendarDays, "AI tools"),];
 
 // A tool is flipped to "live" here only after it works end to end on real files.
 const LIVE_SLUGS = new Set([
   "merge-pdf", "split-pdf", "compress-pdf",
   "pdf-to-jpg", "pdf-to-png", "jpg-to-pdf", "png-to-pdf",
   "jpg-to-png", "png-to-jpg", "webp-convert",
-  "rotate-pdf", "organize-pages", "edit-pdf", "flatten-pdf", "delete-pages",
+  "rotate-pdf", "organize-pages", "edit-pdf", "flatten-pdf", "summarise-pdf", "chat-pdf", "key-info","delete-pages", "extract-invoice", "extract-contract", "compare-pdfs", "translate-pdf",
   "extract-pages", "reorder-pages", "page-numbers", "watermark-pdf",
   "protect-pdf", "unlock-pdf", "pdf-metadata", "ocr-pdf",
   "searchable-pdf", "image-to-text", "word-to-pdf", "excel-to-pdf",
