@@ -19,6 +19,18 @@ class Settings(BaseSettings):
     gemini_model: str = ""
     gemini_timeout_seconds: int = 60
     ai_daily_call_limit: int = 200
+    bg_model_path: str | None = None
+
+    brevo_api_key: str | None = None
+    mail_from_email: str = ""
+    mail_from_name: str = "Docora"
+    public_site_url: str = "http://localhost:3000"
+
+    accounts_db_path: str = ""
+    allow_registration: bool = True
+    session_days: int = 30
+    ai_user_daily_limit: int = 20
+    ai_user_minute_limit: int = 5
 
     # Upload and processing limits
     max_upload_mb: int = 25

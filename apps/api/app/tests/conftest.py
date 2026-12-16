@@ -54,3 +54,32 @@ def make_pdf():
         return buffer.getvalue()
 
     return build
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolated_accounts(tmp_path, monkeypatch):
+    """Every test gets its own empty account database."""
+    monkeypatch.setattr("app.accounts.store.db_path", lambda settings: tmp_path / "accounts.sqlite3")
+
+
+@pytest.fixture
+def outbox(monkeypatch):
+    """Turns email on and collects what would have been sent."""
+    sent: list[dict] = []
+    monkeypatch.setattr("app.accounts.mailer.mail_enabled", lambda settings: True)
+    monkeypatch.setattr(
+        "app.accounts.mailer.send_email",
+        lambda settings, to, subject, text, html: sent.append({"to": to, "subject": subject, "text": text}),
+    )
+    return sent
+
+@pytest.fixture
+def signed_in(client):
+    """The test client, signed in as a new account, with the CSRF header set."""
+    response = client.post("/api/account/register", json={"email": "tester@example.com", "password": "correct horse battery"})
+    assert response.status_code == 200, response.text
+    client.headers["X-CSRF-Token"] = response.json()["user"]["csrf"]
+    return client

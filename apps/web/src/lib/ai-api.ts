@@ -1,3 +1,4 @@
+import { csrfToken, refreshAccount } from "@/lib/account-api";
 import { API_URL } from "@/lib/api";
 
 export type SummaryLength = "short" | "medium" | "long";
@@ -141,12 +142,19 @@ async function readError(response: Response, fallback: string): Promise<never> {
 }
 
 async function post<T>(path: string, body: unknown, fallback: string): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const token = csrfToken();
+  if (token) headers["X-CSRF-Token"] = token;
   const response = await fetch(`${API_URL}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
+    credentials: "include",
     body: JSON.stringify(body),
   });
+  // A rejected session or CSRF token means the page's idea of who is signed in is out of date.
+  if (response.status === 401 || response.status === 403) void refreshAccount();
   if (!response.ok) await readError(response, fallback);
+  if (token) void refreshAccount(); // keeps the usage counter current
   return (await response.json()) as T;
 }
 

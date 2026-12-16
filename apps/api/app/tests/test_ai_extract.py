@@ -147,7 +147,7 @@ def test_an_answer_that_is_not_json_is_reported(monkeypatch):
     assert refused.value.code == "ai_failed"
 
 
-def test_an_outside_provider_needs_consent_and_its_answer_is_checked(client, monkeypatch):
+def test_an_outside_provider_needs_consent_and_its_answer_is_checked(client, signed_in, monkeypatch):
     _calls.update(day=None, count=0)
     monkeypatch.setattr("app.api.ai_tools.get_provider", lambda name, settings=None: FakeExtractor())
     response = extract(client, INVOICE, consent_provider="gemini")

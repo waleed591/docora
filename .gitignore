@@ -25,3 +25,5 @@ Thumbs.db
 apps/web/public/pdfjs/
 
 apps/web/public/pdfjs/
+
+apps/api/models/

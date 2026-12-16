@@ -82,7 +82,7 @@ def test_a_pdf_with_no_text_says_to_run_ocr(client):
     assert response.json()["error"]["code"] == "no_text_found"
 
 
-def test_long_documents_are_cut_short_and_say_so(client, monkeypatch):
+def test_long_documents_are_cut_short_and_say_so(client, signed_in, monkeypatch):
     monkeypatch.setattr("app.api.ai_tools.MAX_CHARS", 40)
     body = summarize(client, DOCUMENT).json()
     assert body["truncated"] is True
@@ -222,7 +222,7 @@ def test_garbled_empty_and_blocked_answers_are_reported_not_crashed_on(monkeypat
         assert refused.value.code == "ai_failed", payload
 
 
-def test_an_outside_provider_needs_consent_that_names_it(client, monkeypatch):
+def test_an_outside_provider_needs_consent_that_names_it(client, signed_in, monkeypatch):
     monkeypatch.setattr("app.api.ai_tools.get_provider", lambda name, settings=None: FakeExternal())
     source = upload(client, DOCUMENT)
     assert client.get("/api/tools/ai/info").json() == {"provider": "gemini", "label": "Gemini", "external": True}

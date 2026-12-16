@@ -4,7 +4,7 @@ import {
   FileSearch, FileSpreadsheet, FileText, FileX, GitCompare, Hash,
   Image as ImageIcon, Info, Languages, Lock, Maximize2, Merge, MessageSquare,
   Minimize2, Presentation, Receipt, RefreshCw, RotateCw, ScanText, Scissors,
-  ScrollText, Sparkles, Table, Unlock,
+  ScrollText, Sparkles, Table, Unlock, Wrench,
   type LucideIcon,
 } from "lucide-react";
 
@@ -58,6 +58,7 @@ const ALL_TOOLS: Tool[] = [
   ),
   t("edit-pdf", "Edit PDF", "View your PDF and add text, shapes, drawings, images and signatures on any page.", PenLine, "PDF tools", true),
   t("flatten-pdf", "Flatten PDF", "Turn pages into pictures so comments and forms can't be changed.", Layers, "PDF tools"),
+  t("repair-pdf", "Repair PDF", "Rebuild a damaged PDF that won't open.", Wrench, "PDF tools"),
   t("protect-pdf", "Protect PDF", "Lock a PDF with a password.", Lock, "PDF tools"),
   t("unlock-pdf", "Unlock PDF", "Remove a password from a PDF you have access to.", Unlock, "PDF tools"),
   t("watermark-pdf", "Add watermark", "Stamp text or an image on every page.", Droplets, "PDF tools"),
@@ -89,7 +90,7 @@ const ALL_TOOLS: Tool[] = [
   t("ocr-pdf", "OCR PDF", "Recognise text in scanned PDFs.", ScanText, "OCR", true),
   t("image-to-text", "Image to text", "Extract text from photos and screenshots.", ScanText, "OCR"),
   t("searchable-pdf", "Searchable PDF", "Make scanned PDFs selectable and searchable.", FileSearch, "OCR"),
-  t("extract-tables", "Extract tables", "Detect tables and export them.", Table, "OCR"),
+  t("extract-tables", "Extract tables", "Pull the tables out of a PDF and copy or download each one.", Table, "OCR"),
 
   // AI tools
   t("chat-pdf", "Chat with PDF", "Ask questions about a document and get answers with page citations.", MessageSquare, "AI tools"),
@@ -105,11 +106,11 @@ const LIVE_SLUGS = new Set([
   "merge-pdf", "split-pdf", "compress-pdf",
   "pdf-to-jpg", "pdf-to-png", "jpg-to-pdf", "png-to-pdf",
   "jpg-to-png", "png-to-jpg", "webp-convert",
-  "rotate-pdf", "organize-pages", "edit-pdf", "flatten-pdf", "summarise-pdf", "chat-pdf", "key-info","delete-pages", "extract-invoice", "extract-contract", "compare-pdfs", "translate-pdf",
-  "extract-pages", "reorder-pages", "page-numbers", "watermark-pdf",
+  "rotate-pdf", "organize-pages", "edit-pdf", "flatten-pdf", "summarise-pdf", "chat-pdf", "key-info","delete-pages", "extract-invoice", "extract-contract", "compare-pdfs", "translate-pdf", 
+  "extract-pages", "reorder-pages", "page-numbers", "watermark-pdf", 
   "protect-pdf", "unlock-pdf", "pdf-metadata", "ocr-pdf",
-  "searchable-pdf", "image-to-text", "word-to-pdf", "excel-to-pdf",
-  "powerpoint-to-pdf", "compress-image", "resize-image", "crop-image",
+  "searchable-pdf", "image-to-text", "word-to-pdf", "excel-to-pdf", "repair-pdf",
+  "powerpoint-to-pdf", "compress-image", "resize-image", "crop-image", "pdf-to-word", "pdf-to-excel", "pdf-to-powerpoint", "remove-background", "extract-tables",
 ]);
 
 export const TOOLS: Tool[] = ALL_TOOLS.map((tool) =>

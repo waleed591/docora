@@ -6,6 +6,7 @@ import { FileStack, Menu, X } from "lucide-react";
 import { Container } from "@/components/ui/Container";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { buttonStyles } from "@/components/ui/button-styles";
+import { useAccount } from "@/hooks/useAccount";
 import { SITE } from "@/lib/site";
 
 const LINKS = [
@@ -18,6 +19,8 @@ const LINKS = [
 
 export function Navbar() {
   const [open, setOpen] = useState(false);
+  const account = useAccount();
+  const accountLabel = account.status === "signed-in" ? "Account" : "Sign in";
 
   return (
     <header className="sticky top-0 z-50 border-b border-border/60 bg-background/80 backdrop-blur-xl">
@@ -39,6 +42,9 @@ export function Navbar() {
 
         <div className="flex items-center gap-2">
           <ThemeToggle />
+          <Link href="/account" className={buttonStyles({ variant: "ghost", size: "sm", className: "hidden sm:inline-flex" })}>
+            {accountLabel}
+          </Link>
           <Link href="/#upload" className={buttonStyles({ size: "sm", className: "hidden sm:inline-flex" })}>
             Get started
           </Link>
@@ -68,6 +74,13 @@ export function Navbar() {
                 {l.label}
               </Link>
             ))}
+            <Link
+              href="/account"
+              onClick={() => setOpen(false)}
+              className="rounded-lg px-3 py-3 text-base font-medium text-foreground hover:bg-surface-2"
+            >
+              {accountLabel}
+            </Link>
             <Link href="/#upload" onClick={() => setOpen(false)} className={buttonStyles({ className: "mt-2" })}>
               Get started
             </Link>

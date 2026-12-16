@@ -4,9 +4,10 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from app.accounts.auth import CurrentUser, charge_ai_call, optional_user, require_account, require_verified
 from app.api.pdf_tools import _pdf_source
 from app.config import Settings, get_settings
 from app.core.errors import AppError
@@ -36,7 +37,7 @@ _calls_lock = threading.Lock()
 
 
 def _check_daily_limit(limit: int) -> None:
-    """Counts a call to an outside AI service, and refuses once the day's allowance is used up."""
+    """The overall cap on calls to an outside AI service, across everyone. Each account also has its own allowance."""
     with _calls_lock:
         today = date.today()
         if _calls["day"] != today:
@@ -45,6 +46,13 @@ def _check_daily_limit(limit: int) -> None:
         if _calls["count"] >= limit:
             raise AppError("ai_daily_limit", "The daily limit for AI requests has been reached. Please try again tomorrow.", 429)
         _calls["count"] += 1
+
+
+def _charge(account: CurrentUser | None, settings: Settings) -> None:
+    """Counts a call to an outside service against the person's allowance and the overall cap."""
+    if account is not None:
+        charge_ai_call(account, settings)
+    _check_daily_limit(settings.ai_daily_call_limit)
 
 
 def _read_pages(path: Path, total: int) -> tuple[list[tuple[int, str]], int, bool]:
@@ -80,8 +88,18 @@ def cited_pages(answer: str, valid: set[int]) -> list[int]:
     return sorted(found)
 
 
-def _prepare(body_file_id: str, consent: bool, consent_provider: str | None, settings: Settings, storage: LocalStorage):
+def _prepare(
+    request: Request,
+    user: CurrentUser | None,
+    body_file_id: str,
+    consent: bool,
+    consent_provider: str | None,
+    settings: Settings,
+    storage: LocalStorage,
+):
     provider = get_provider(settings.ai_provider, settings)
+    # Text only leaves this server for an outside provider, and that needs an account.
+    account = require_verified(require_account(request, user), settings) if provider.external else None
     if not consent or consent_provider != provider.name:
         raise AppError("consent_required", "Please agree to the document's text being sent first.", 400)
     source = _pdf_source(storage, body_file_id)
@@ -93,7 +111,7 @@ def _prepare(body_file_id: str, consent: bool, consent_provider: str | None, set
             "This PDF has no text to read. If it's a scan, run OCR PDF first, then try again.",
             422,
         )
-    return provider, pages, read, total, truncated
+    return provider, account, pages, read, total, truncated
 
 
 class SummarizeRequest(BaseModel):
@@ -142,13 +160,17 @@ def info(settings: Settings = Depends(get_settings)) -> dict:
 @router.post("/summarize")
 def summarize_route(
     body: SummarizeRequest,
+    request: Request,
+    user: CurrentUser | None = Depends(optional_user),
     settings: Settings = Depends(get_settings),
     storage: LocalStorage = Depends(get_storage),
 ) -> dict:
-    provider, pages, read, total, truncated = _prepare(body.file_id, body.consent, body.consent_provider, settings, storage)
+    provider, account, pages, read, total, truncated = _prepare(
+        request, user, body.file_id, body.consent, body.consent_provider, settings, storage
+    )
     text = "\n".join(page_text for _, page_text in pages)
     if provider.external:
-        _check_daily_limit(settings.ai_daily_call_limit)
+        _charge(account, settings)
     summary = provider.summarize(text, SENTENCES[body.length])
     return {
         "summary": summary,
@@ -164,6 +186,8 @@ def summarize_route(
 @router.post("/chat")
 def chat_route(
     body: ChatRequest,
+    request: Request,
+    user: CurrentUser | None = Depends(optional_user),
     settings: Settings = Depends(get_settings),
     storage: LocalStorage = Depends(get_storage),
 ) -> dict:
@@ -171,10 +195,12 @@ def chat_route(
     question = body.question.strip()
     if not question:
         raise AppError("empty_question", "Type a question first.", 400)
-    provider, pages, read, total, truncated = _prepare(body.file_id, body.consent, body.consent_provider, settings, storage)
+    provider, account, pages, read, total, truncated = _prepare(
+        request, user, body.file_id, body.consent, body.consent_provider, settings, storage
+    )
     history = [(turn.role, turn.text) for turn in body.history[-MAX_HISTORY_TURNS:]]
     if provider.external:
-        _check_daily_limit(settings.ai_daily_call_limit)
+        _charge(account, settings)
     answer = provider.answer(pages, question, history)
     return {
         "answer": answer,
@@ -191,13 +217,17 @@ def chat_route(
 @router.post("/extract")
 def extract_route(
     body: ExtractRequest,
+    request: Request,
+    user: CurrentUser | None = Depends(optional_user),
     settings: Settings = Depends(get_settings),
     storage: LocalStorage = Depends(get_storage),
 ) -> dict:
     """Pulls the key fields out of an invoice or contract. Each value comes with its page, and missing fields are null."""
-    provider, pages, read, total, truncated = _prepare(body.file_id, body.consent, body.consent_provider, settings, storage)
+    provider, account, pages, read, total, truncated = _prepare(
+        request, user, body.file_id, body.consent, body.consent_provider, settings, storage
+    )
     if provider.external:
-        _check_daily_limit(settings.ai_daily_call_limit)
+        _charge(account, settings)
     raw = provider.extract(pages, body.kind)
     result = normalize(body.kind, raw, {number for number, _ in pages})
     return {
@@ -215,6 +245,8 @@ def extract_route(
 @router.post("/translate")
 def translate_route(
     body: TranslateRequest,
+    request: Request,
+    user: CurrentUser | None = Depends(optional_user),
     settings: Settings = Depends(get_settings),
     storage: LocalStorage = Depends(get_storage),
 ) -> dict:
@@ -222,6 +254,7 @@ def translate_route(
     provider = get_provider(settings.ai_provider, settings)
     if not provider.can_translate:
         raise AppError("translation_needs_ai", "Translation needs an AI service. Connect one in the server settings first.", 503)
+    account = require_verified(require_account(request, user), settings) if provider.external else None
     if not body.consent or body.consent_provider != provider.name:
         raise AppError("consent_required", "Please agree to the document's text being sent first.", 400)
     source = _pdf_source(storage, body.file_id)
@@ -255,7 +288,8 @@ def translate_route(
             "These pages have no text to translate. If it's a scan, run OCR PDF first, then try again.",
             422,
         )
-    _check_daily_limit(settings.ai_daily_call_limit)
+    if provider.external:
+        _charge(account, settings)
     text = "\n\n".join(f"[Page {number}]\n{page_text}" for number, page_text in pages)
     translation = provider.translate(text, LANGUAGES[body.target])
     return {

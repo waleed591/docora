@@ -7,6 +7,7 @@ const PRODUCT = [
   { href: "/#ai", label: "AI assistant" },
   { href: "/#security", label: "Security" },
   { href: "/#pricing", label: "Pricing" },
+  { href: "/account", label: "Account" },
 ];
 
 export function Footer() {

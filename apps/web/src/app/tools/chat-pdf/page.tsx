@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { ChatPdfTool } from "@/components/tools/ChatPdfTool";
 import { ToolPage } from "@/components/tools/ToolPage";
+import { AiGate } from "@/components/account/AiGate";
 
 export const metadata: Metadata = {
   title: "Chat with PDF",
@@ -10,7 +11,7 @@ export const metadata: Metadata = {
 export default function Page() {
   return (
     <ToolPage title="Chat with PDF" description="Ask questions about a document. Answers cite the pages they came from, and you see what is sent before you agree.">
-      <ChatPdfTool />
+      <AiGate><ChatPdfTool /></AiGate>
     </ToolPage>
   );
 }

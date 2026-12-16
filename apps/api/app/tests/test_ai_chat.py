@@ -57,7 +57,7 @@ def test_bad_history_is_rejected(client):
     assert ask(client, DOCUMENT, question="x" * 1001).status_code == 422
 
 
-def test_the_provider_gets_the_last_six_turns_and_citations_are_checked(client, monkeypatch):
+def test_the_provider_gets_the_last_six_turns_and_citations_are_checked(client, signed_in, monkeypatch):
     class Recorder(FakeExternal):
         history = None
 

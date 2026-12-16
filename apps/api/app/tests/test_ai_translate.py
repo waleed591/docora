@@ -36,7 +36,7 @@ def test_the_built_in_provider_cannot_translate(client):
     assert response.json()["error"]["code"] == "translation_needs_ai"
 
 
-def test_a_translation_comes_back_with_its_range(client, monkeypatch):
+def test_a_translation_comes_back_with_its_range(client, signed_in, monkeypatch):
     use_fake(monkeypatch)
     response = translate(client, TWO_PAGES)
     assert response.status_code == 200, response.text
@@ -48,7 +48,7 @@ def test_a_translation_comes_back_with_its_range(client, monkeypatch):
     assert "[Page 1]\nHello there." in FakeTranslator.seen["text"] and "[Page 2]" in FakeTranslator.seen["text"]
 
 
-def test_consent_must_name_the_active_provider(client, monkeypatch):
+def test_consent_must_name_the_active_provider(client, signed_in, monkeypatch):
     use_fake(monkeypatch)
     for extra in ({"consent": False}, {"consent_provider": "mock"}, {"consent_provider": None}):
         response = translate(client, TWO_PAGES, **extra)
@@ -56,7 +56,7 @@ def test_consent_must_name_the_active_provider(client, monkeypatch):
         assert response.json()["error"]["code"] == "consent_required"
 
 
-def test_bad_choices_are_refused(client, monkeypatch):
+def test_bad_choices_are_refused(client, signed_in, monkeypatch):
     use_fake(monkeypatch)
     assert translate(client, TWO_PAGES, target="xx").status_code == 422
     assert translate(client, TWO_PAGES, first_page=0).status_code == 422
@@ -66,7 +66,7 @@ def test_bad_choices_are_refused(client, monkeypatch):
         assert response.json()["error"]["code"] == "invalid_page"
 
 
-def test_only_a_limited_number_of_pages_is_translated_at_once(client, monkeypatch):
+def test_only_a_limited_number_of_pages_is_translated_at_once(client, signed_in, monkeypatch):
     use_fake(monkeypatch)
     monkeypatch.setattr("app.api.ai_tools.MAX_TRANSLATE_PAGES", 1)
     body = translate(client, TWO_PAGES).json()
@@ -75,14 +75,14 @@ def test_only_a_limited_number_of_pages_is_translated_at_once(client, monkeypatc
     assert (chosen["first_page"], chosen["last_page"], chosen["truncated"]) == (2, 2, False)
 
 
-def test_a_range_with_no_text_says_to_run_ocr(client, monkeypatch):
+def test_a_range_with_no_text_says_to_run_ocr(client, signed_in, monkeypatch):
     use_fake(monkeypatch)
     response = translate(client, pdf_of([(300, 300, 0)]))
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "no_text_found"
 
 
-def test_the_character_limit_cuts_the_text_and_says_so(client, monkeypatch):
+def test_the_character_limit_cuts_the_text_and_says_so(client, signed_in, monkeypatch):
     use_fake(monkeypatch)
     monkeypatch.setattr("app.api.ai_tools.MAX_TRANSLATE_CHARS", 5)
     body = translate(client, TWO_PAGES).json()
