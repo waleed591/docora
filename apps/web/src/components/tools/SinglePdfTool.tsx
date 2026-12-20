@@ -8,6 +8,7 @@ import { ResultCard } from "@/components/tools/ResultCard";
 import { SingleFileUpload } from "@/components/tools/SingleFileUpload";
 import { useJob } from "@/hooks/useJob";
 import { API_URL, type JobInfo, type UploadedFile } from "@/lib/api";
+import { cn } from "@/lib/cn";
 
 interface Props {
   start: (file: UploadedFile) => Promise<JobInfo>;
@@ -126,7 +127,13 @@ export function SinglePdfTool({
         )}
       </div>
 
-      <div className="flex flex-col items-center gap-3">
+      {/* Once a file is chosen, the action stays in view however long the options are. */}
+      <div
+        className={cn(
+          "flex flex-col items-center gap-3",
+          file && "sticky bottom-3 z-10 rounded-2xl border border-border bg-background/90 px-4 py-3 shadow-pop backdrop-blur",
+        )}
+      >
         {busy ? (
           <div className="flex flex-col items-center gap-3">
             <p className="flex items-center gap-2 text-sm font-medium" role="status">

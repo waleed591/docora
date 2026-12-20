@@ -3,16 +3,16 @@ import { EditorWorkspace } from "@/components/editor/EditorWorkspace";
 
 export const metadata: Metadata = {
   title: "Edit PDF",
-  description: "View your PDF, add text anywhere on any page, and save a new copy.",
+  description: "View your PDF, add text, shapes, images and annotations, redact, and save a new copy.",
 };
 
 export default function Page() {
   return (
-    <div className="mx-auto w-full max-w-[100rem] px-4 py-8 sm:px-6">
-      <h1 className="text-center text-3xl font-semibold tracking-tight sm:text-4xl">Edit PDF</h1>
-      <p className="mx-auto mt-3 mb-6 max-w-2xl text-center text-muted">
-        View your PDF, add text, shapes, drawings, images and signatures anywhere on any page, then save a new copy. Your original is never changed.
-      </p>
+    <div className="mx-auto w-full max-w-[110rem] px-3 py-3 sm:px-4">
+      <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h1 className="text-xl font-semibold tracking-tight">Edit PDF</h1>
+        <p className="text-sm text-muted">Your original is never changed. Saving makes a new copy.</p>
+      </div>
       <EditorWorkspace />
     </div>
   );

@@ -83,3 +83,9 @@ def signed_in(client):
     assert response.status_code == 200, response.text
     client.headers["X-CSRF-Token"] = response.json()["user"]["csrf"]
     return client
+
+
+@pytest.fixture(autouse=True)
+def _no_real_email(monkeypatch):
+    """Tests never send real email, and never inherit email settings from the developer's .env."""
+    monkeypatch.setattr("app.accounts.mailer.mail_enabled", lambda settings: False)

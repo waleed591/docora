@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { AuthPanel } from "@/components/account/AuthPanel";
 import { useAccount } from "@/hooks/useAccount";
 import { getAiInfo } from "@/lib/ai-api";
+import { VerifyBanner } from "@/components/account/VerifyBanner";
 
 /** Wraps an AI tool. Tools that keep text on this server stay open, and tools that send it to an outside service need an account. */
 export function AiGate({ children }: { children: ReactNode }) {
@@ -42,6 +43,7 @@ export function AiGate({ children }: { children: ReactNode }) {
           Account
         </Link>
       </p>
+      <VerifyBanner />
       {children}
     </div>
   );

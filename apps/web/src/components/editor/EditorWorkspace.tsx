@@ -11,6 +11,7 @@ import {
   Eraser,
   EyeOff,
   FileSignature,
+  FileText,
   Highlighter,
   ImagePlus,
   Loader2,
@@ -30,12 +31,12 @@ import {
   Stamp,
   StickyNote,
   Strikethrough,
+  TextCursorInput,
   Type,
   Underline,
   Undo2,
   ZoomIn,
   ZoomOut,
-  type LucideIcon,
 } from "lucide-react";
 import { FindRedactDialog, type FoundOnPage } from "@/components/editor/FindRedactDialog";
 import { PageView } from "@/components/editor/PageView";
@@ -45,6 +46,7 @@ import { RedactionDialog } from "@/components/editor/RedactionDialog";
 import { SignatureDialog } from "@/components/editor/SignatureDialog";
 import { StampDialog } from "@/components/editor/StampDialog";
 import { ThumbnailSidebar } from "@/components/editor/ThumbnailSidebar";
+import { ToolMenu, type MenuItem } from "@/components/editor/ToolMenu";
 import { ResultCard } from "@/components/tools/ResultCard";
 import { SingleFileUpload } from "@/components/tools/SingleFileUpload";
 import { buttonStyles } from "@/components/ui/button-styles";
@@ -55,6 +57,7 @@ import { API_URL, ApiError, type JobInfo, type UploadedFile } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { checkImageFile, createAsset, type Asset } from "@/lib/editor/assets";
 import { startEdit, uploadAsset } from "@/lib/editor/edit-api";
+import { makeLineEdit, type EditableLine } from "@/lib/editor/edit-existing";
 import { defaultImageSize } from "@/lib/editor/images";
 import {
   VIEW_PADDING,
@@ -102,6 +105,7 @@ import { NO_STAMPS, describeStamps, hasStamps, type Stamps } from "@/lib/editor/
 import { isLatinText } from "@/lib/editor/text-rules";
 import type { EditObject, MarkupKind, Rect4, Tool } from "@/lib/editor/types";
 import { canRedo, canUndo, commit, createHistory, redo, replace, undo, type History } from "@/lib/history";
+import { setUnsavedWork } from "@/lib/workfile";
 
 interface EditorState {
   history: History<EditObject[]>;
@@ -113,21 +117,23 @@ type ViewMode = { kind: "fit-width" } | { kind: "fit-page" } | { kind: "zoom"; z
 
 const INITIAL: EditorState = { history: createHistory<EditObject[]>([]), lastKey: null };
 
-const TOOLS: Array<{ tool: Tool; label: string; icon: LucideIcon }> = [
-  { tool: "select", label: "Select and move", icon: MousePointer2 },
-  { tool: "text", label: "Add text", icon: Type },
-  { tool: "line", label: "Line", icon: Minus },
-  { tool: "arrow", label: "Arrow", icon: ArrowUpRight },
-  { tool: "rect", label: "Rectangle", icon: Square },
-  { tool: "ellipse", label: "Ellipse", icon: Circle },
-  { tool: "pen", label: "Freehand pen", icon: Pencil },
-  { tool: "highlight", label: "Highlight", icon: Highlighter },
-  { tool: "underline", label: "Underline", icon: Underline },
-  { tool: "strikeout", label: "Strikethrough", icon: Strikethrough },
-  { tool: "note", label: "Sticky note", icon: StickyNote },
-  { tool: "redact", label: "Redact (permanently black out)", icon: EyeOff },
-  { tool: "eraser", label: "Eraser (removes marks you added)", icon: Eraser },
-];
+const TOOL_LABELS: Partial<Record<Tool, string>> = {
+  select: "Select and move",
+  text: "Add text",
+  edittext: "Edit existing text",
+  line: "Line",
+  arrow: "Arrow",
+  rect: "Rectangle",
+  ellipse: "Ellipse",
+  pen: "Freehand pen",
+  highlight: "Highlight",
+  underline: "Underline",
+  strikeout: "Strikethrough",
+  note: "Sticky note",
+  redact: "Redact",
+  eraser: "Eraser",
+  place: "Place image",
+};
 
 let counter = 0;
 const newId = (prefix: string) => `${prefix}-${(counter += 1)}`;
@@ -574,6 +580,29 @@ export function EditorWorkspace() {
     [apply, objects],
   );
 
+  /** Covers a line of existing text with a box the colour of the page, and puts the same words in a text box above it. */
+  const handleEditLine = useCallback(
+    (page: number, line: EditableLine, background: string) => {
+      if (objects.length + 2 > MAX_OBJECTS) {
+        setNotice(`You can add up to ${MAX_OBJECTS} items.`);
+        return;
+      }
+      if (!isLatinText(line.text)) {
+        setNotice("This line uses characters that can't be saved yet, so it can't be retyped here.");
+        return;
+      }
+      const coverId = newId("cover");
+      const textId = newId("text");
+      const made = makeLineEdit(coverId, textId, page, line, background);
+      apply((list) => [...list, made.cover, made.text]);
+      setSelectedId(textId);
+      setTool("select");
+      setNotice("The original line is covered, not removed. Its text is still in the file under the cover. Use Redact to remove text for good.");
+      focusTextField();
+    },
+    [apply, objects.length],
+  );
+
   const handlePlaceNote = useCallback(
     (page: number, x: number, y: number) => {
       if (objects.length >= MAX_OBJECTS || countAnnotations(objects) >= MAX_ANNOTATIONS) {
@@ -689,6 +718,12 @@ export function EditorWorkspace() {
 
   /* ---------- the file, saving and starting over ---------- */
 
+    // Lets the Switch tool menu ask before leaving with unsaved edits.
+  useEffect(() => {
+    setUnsavedWork(hasUnsaved);
+    return () => setUnsavedWork(false);
+  }, [hasUnsaved]);
+
   function resetEditor() {
     setEditor(INITIAL);
     setSelectedId(null);
@@ -773,6 +808,11 @@ export function EditorWorkspace() {
     setUploaderKey((key) => key + 1);
   }
 
+  function changeFile() {
+    if (hasUnsaved && !window.confirm("You have unsaved changes. Close this file and discard them?")) return;
+    startOver();
+  }
+
   const visiblePages =
     layout.tops.length === 0 ? [] : Array.from({ length: lastVisible - firstVisible + 1 }, (_, index) => firstVisible + index);
 
@@ -791,9 +831,71 @@ export function EditorWorkspace() {
     .filter(Boolean)
     .join(" ");
 
+  /* ---------- the grouped toolbar ---------- */
+
+  const choose = (key: Tool, label: string, hint: string, icon: MenuItem["icon"]): MenuItem => ({
+    key,
+    label,
+    hint,
+    icon,
+    active: tool === key,
+    onSelect: () => setTool(key),
+  });
+
+  const textItems: MenuItem[] = [
+    choose("text", "Add text", "Click a page and type", Type),
+    choose("edittext", "Edit existing text", "Cover a line of the PDF's own text and retype it", TextCursorInput),
+  ];
+  const drawItems: MenuItem[] = [
+    choose("line", "Line", "Hold Shift for straight angles", Minus),
+    choose("arrow", "Arrow", "", ArrowUpRight),
+    choose("rect", "Rectangle", "Hold Shift for a square", Square),
+    choose("ellipse", "Ellipse", "Hold Shift for a circle", Circle),
+    choose("pen", "Freehand pen", "", Pencil),
+  ];
+  const markItems: MenuItem[] = [
+    choose("highlight", "Highlight", "Saved as a real PDF annotation", Highlighter),
+    choose("underline", "Underline", "", Underline),
+    choose("strikeout", "Strikethrough", "", Strikethrough),
+    choose("note", "Sticky note", "Click a page, then type the comment", StickyNote),
+  ];
+  const redactItems: MenuItem[] = [
+    choose("redact", "Redact an area", "Drag a box. Removed from the saved file for good", EyeOff),
+    {
+      key: "find",
+      label: "Find and redact text",
+      hint: "Search every page for a word, email or number",
+      icon: Search,
+      onSelect: () => setFindOpen(true),
+    },
+  ];
+  const insertItems: MenuItem[] = [
+    { key: "image", label: "Image", hint: "PNG, JPG or WebP", icon: ImagePlus, onSelect: () => imageInputRef.current?.click() },
+    { key: "signature", label: "Signature", hint: "Draw, type or upload", icon: FileSignature, onSelect: () => setSignatureOpen(true) },
+  ];
+  const documentItems: MenuItem[] = [
+    {
+      key: "stamps",
+      label: "Watermark and page numbers",
+      hint: "Added to every page when you save",
+      icon: Stamp,
+      active: stamping,
+      onSelect: () => setStampOpen(true),
+    },
+    {
+      key: "password",
+      label: "Protect with a password",
+      hint: "Encrypts the saved file",
+      icon: Lock,
+      active: protecting,
+      onSelect: () => setProtectOpen(true),
+    },
+  ];
+
   return (
-    <div className="space-y-4">
-      <div className="mx-auto max-w-3xl">
+    <div className="space-y-3">
+      {/* The upload card stays mounted but hidden once a file is open, so its state is kept. */}
+      <div className={doc ? "hidden" : "mx-auto max-w-3xl"}>
         <SingleFileUpload
           key={uploaderKey}
           onChange={handleFile}
@@ -811,6 +913,19 @@ export function EditorWorkspace() {
       )}
       {file && docState.status === "error" && (
         <p className="text-center text-sm text-muted">This PDF can&apos;t be opened for editing ({docState.message}).</p>
+      )}
+
+      {doc && file && !showResult && (
+        <div className="flex items-center gap-3 rounded-xl border border-border bg-surface px-4 py-2 text-sm">
+          <FileText className="h-4 w-4 shrink-0 text-accent-text" aria-hidden />
+          <span className="min-w-0 truncate font-medium">{file.name}</span>
+          <span className="shrink-0 text-muted">
+            {doc.pageCount} page{doc.pageCount === 1 ? "" : "s"}
+          </span>
+          <button type="button" onClick={changeFile} disabled={busy} className={buttonStyles({ variant: "ghost", size: "sm", className: "ml-auto shrink-0" })}>
+            Change file
+          </button>
+        </div>
       )}
 
       {phase.kind === "done" && (
@@ -837,109 +952,47 @@ export function EditorWorkspace() {
             ref={workspaceRef}
             className={cn(
               "relative flex flex-col overflow-hidden border border-border bg-background",
-              fullscreen ? "h-screen" : "h-[78vh] min-h-[34rem] rounded-2xl shadow-card",
+              fullscreen ? "h-screen" : "h-[calc(100dvh-11rem)] min-h-[32rem] rounded-2xl shadow-card",
             )}
           >
-            <div role="toolbar" aria-label="Editor tools" className="flex flex-wrap items-center gap-1 border-b border-border bg-surface px-3 py-2">
-              <ToolbarButton label="Show or hide page thumbnails" pressed={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)}>
-                <PanelLeft className="h-4 w-4" aria-hidden />
-              </ToolbarButton>
-              <Divider />
-              <ToolbarButton label="Undo (Ctrl+Z)" onClick={doUndo} disabled={busy || !canUndo(editor.history)}>
-                <Undo2 className="h-4 w-4" aria-hidden />
-              </ToolbarButton>
-              <ToolbarButton label="Redo (Ctrl+Y)" onClick={doRedo} disabled={busy || !canRedo(editor.history)}>
-                <Redo2 className="h-4 w-4" aria-hidden />
-              </ToolbarButton>
-              <Divider />
-              {TOOLS.map(({ tool: entry, label, icon: Icon }) => (
-                <ToolbarButton key={entry} label={label} pressed={tool === entry} onClick={() => setTool(entry)} disabled={busy}>
-                  <Icon className="h-4 w-4" aria-hidden />
-                  {(entry === "select" || entry === "text") && <span className="hidden 2xl:inline">{entry === "select" ? "Select" : "Add text"}</span>}
+            <div role="toolbar" aria-label="Editor tools" className="flex items-start gap-2 border-b border-border bg-surface px-3 py-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+                <ToolbarButton label="Show or hide page thumbnails" pressed={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)}>
+                  <PanelLeft className="h-4 w-4" aria-hidden />
                 </ToolbarButton>
-              ))}
-              <ToolbarButton label="Find and redact text" onClick={() => setFindOpen(true)} disabled={busy}>
-                <Search className="h-4 w-4" aria-hidden />
-              </ToolbarButton>
-              <Divider />
-              <ToolbarButton label="Insert image" onClick={() => imageInputRef.current?.click()} disabled={busy}>
-                <ImagePlus className="h-4 w-4" aria-hidden />
-                <span className="hidden 2xl:inline">Image</span>
-              </ToolbarButton>
-              <ToolbarButton label="Add signature" onClick={() => setSignatureOpen(true)} disabled={busy}>
-                <FileSignature className="h-4 w-4" aria-hidden />
-                <span className="hidden 2xl:inline">Signature</span>
-              </ToolbarButton>
-              <ToolbarButton label="Watermark and page numbers" pressed={stamping} onClick={() => setStampOpen(true)} disabled={busy}>
-                <Stamp className="h-4 w-4" aria-hidden />
-                <span className="hidden 2xl:inline">Stamps</span>
-              </ToolbarButton>
-              <ToolbarButton label="Protect with a password" pressed={protecting} onClick={() => setProtectOpen(true)} disabled={busy}>
-                <Lock className="h-4 w-4" aria-hidden />
-                <span className="hidden 2xl:inline">Password</span>
-              </ToolbarButton>
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
-                hidden
-                onChange={(event) => void handleImagePicked(event)}
-              />
-              <Divider />
-              <ToolbarButton label="Zoom out" onClick={() => zoomBy(-1)}>
-                <ZoomOut className="h-4 w-4" aria-hidden />
-              </ToolbarButton>
-              <span className="w-12 text-center text-sm tabular-nums" aria-live="polite">
-                {zoomPercent}%
-              </span>
-              <ToolbarButton label="Zoom in" onClick={() => zoomBy(1)}>
-                <ZoomIn className="h-4 w-4" aria-hidden />
-              </ToolbarButton>
-              <ToolbarButton label="Fit width" pressed={view.kind === "fit-width"} onClick={() => changeView({ kind: "fit-width" })}>
-                <MoveHorizontal className="h-4 w-4" aria-hidden />
-              </ToolbarButton>
-              <ToolbarButton label="Fit page" pressed={view.kind === "fit-page"} onClick={() => changeView({ kind: "fit-page" })}>
-                <Maximize2 className="h-4 w-4" aria-hidden />
-              </ToolbarButton>
-              <Divider />
-              <ToolbarButton label="Previous page" onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1}>
-                <ChevronUp className="h-4 w-4" aria-hidden />
-              </ToolbarButton>
-              <div className="flex items-center gap-1 text-sm">
-                <label htmlFor="editor-page" className="sr-only">
-                  Page number
-                </label>
+                <Divider />
+                <ToolbarButton label="Undo (Ctrl+Z)" onClick={doUndo} disabled={busy || !canUndo(editor.history)}>
+                  <Undo2 className="h-4 w-4" aria-hidden />
+                </ToolbarButton>
+                <ToolbarButton label="Redo (Ctrl+Y)" onClick={doRedo} disabled={busy || !canRedo(editor.history)}>
+                  <Redo2 className="h-4 w-4" aria-hidden />
+                </ToolbarButton>
+                <Divider />
+                <ToolbarButton label="Select and move" pressed={tool === "select"} onClick={() => setTool("select")} disabled={busy}>
+                  <MousePointer2 className="h-4 w-4" aria-hidden />
+                  <span className="hidden lg:inline">Select</span>
+                </ToolbarButton>
+                <ToolMenu label="Text" icon={Type} items={textItems} disabled={busy} />
+                <ToolMenu label="Draw" icon={Pencil} items={drawItems} disabled={busy} />
+                <ToolMenu label="Mark up" icon={Highlighter} items={markItems} disabled={busy} />
+                <ToolMenu label="Redact" icon={EyeOff} items={redactItems} disabled={busy} />
+                <ToolMenu label="Insert" icon={ImagePlus} items={insertItems} disabled={busy} />
+                <ToolbarButton label="Eraser (removes marks you added)" pressed={tool === "eraser"} onClick={() => setTool("eraser")} disabled={busy}>
+                  <Eraser className="h-4 w-4" aria-hidden />
+                  <span className="hidden lg:inline">Eraser</span>
+                </ToolbarButton>
+                <Divider />
+                <ToolMenu label="Document" icon={Stamp} items={documentItems} disabled={busy} />
                 <input
-                  id="editor-page"
-                  type="text"
-                  inputMode="numeric"
-                  value={pageDraft ?? String(currentPage)}
-                  onFocus={(event) => {
-                    setPageDraft(String(currentPage));
-                    event.currentTarget.select();
-                  }}
-                  onChange={(event) => setPageDraft(event.target.value)}
-                  onBlur={commitPageDraft}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") event.currentTarget.blur();
-                    if (event.key === "Escape") {
-                      setPageDraft(null);
-                      event.currentTarget.blur();
-                    }
-                  }}
-                  className="h-8 w-12 rounded-md border border-border bg-background text-center"
+                  ref={imageInputRef}
+                  type="file"
+                  accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                  hidden
+                  onChange={(event) => void handleImagePicked(event)}
                 />
-                <span className="text-muted">/ {doc.pageCount}</span>
               </div>
-              <ToolbarButton label="Next page" onClick={() => goToPage(currentPage + 1)} disabled={currentPage >= doc.pageCount}>
-                <ChevronDown className="h-4 w-4" aria-hidden />
-              </ToolbarButton>
-              <Divider />
-              <ToolbarButton label={fullscreen ? "Leave full screen" : "Full screen"} onClick={toggleFullscreen}>
-                {fullscreen ? <Minimize className="h-4 w-4" aria-hidden /> : <Maximize className="h-4 w-4" aria-hidden />}
-              </ToolbarButton>
 
-              <div className="ml-auto">
+              <div className="shrink-0">
                 <button
                   type="button"
                   onClick={save}
@@ -1042,6 +1095,7 @@ export function EditorWorkspace() {
                         onPlaceNote={handlePlaceNote}
                         onCreateMarkup={handleCreateMarkup}
                         onCreateRedaction={handleCreateRedaction}
+                        onEditLine={handleEditLine}
                         onCreate={handleCreate}
                         onSelect={setSelectedId}
                         onPreview={setPreview}
@@ -1076,6 +1130,66 @@ export function EditorWorkspace() {
                 onReplace={replaceSelected}
                 onDelete={() => selectedId && handleDelete(selectedId)}
               />
+            </div>
+
+            <div role="toolbar" aria-label="View controls" className="flex flex-wrap items-center gap-1 border-t border-border bg-surface px-3 py-1.5">
+              <span className="mr-2 hidden text-xs text-muted md:inline">
+                Tool: <strong className="font-medium text-foreground">{TOOL_LABELS[tool] ?? "Select and move"}</strong>
+              </span>
+              <div className="ml-auto flex flex-wrap items-center gap-1">
+                <ToolbarButton label="Zoom out" onClick={() => zoomBy(-1)}>
+                  <ZoomOut className="h-4 w-4" aria-hidden />
+                </ToolbarButton>
+                <span className="w-12 text-center text-sm tabular-nums" aria-live="polite">
+                  {zoomPercent}%
+                </span>
+                <ToolbarButton label="Zoom in" onClick={() => zoomBy(1)}>
+                  <ZoomIn className="h-4 w-4" aria-hidden />
+                </ToolbarButton>
+                <ToolbarButton label="Fit width" pressed={view.kind === "fit-width"} onClick={() => changeView({ kind: "fit-width" })}>
+                  <MoveHorizontal className="h-4 w-4" aria-hidden />
+                </ToolbarButton>
+                <ToolbarButton label="Fit page" pressed={view.kind === "fit-page"} onClick={() => changeView({ kind: "fit-page" })}>
+                  <Maximize2 className="h-4 w-4" aria-hidden />
+                </ToolbarButton>
+                <Divider />
+                <ToolbarButton label="Previous page" onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1}>
+                  <ChevronUp className="h-4 w-4" aria-hidden />
+                </ToolbarButton>
+                <div className="flex items-center gap-1 text-sm">
+                  <label htmlFor="editor-page" className="sr-only">
+                    Page number
+                  </label>
+                  <input
+                    id="editor-page"
+                    type="text"
+                    inputMode="numeric"
+                    value={pageDraft ?? String(currentPage)}
+                    onFocus={(event) => {
+                      setPageDraft(String(currentPage));
+                      event.currentTarget.select();
+                    }}
+                    onChange={(event) => setPageDraft(event.target.value)}
+                    onBlur={commitPageDraft}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") event.currentTarget.blur();
+                      if (event.key === "Escape") {
+                        setPageDraft(null);
+                        event.currentTarget.blur();
+                      }
+                    }}
+                    className="h-8 w-12 rounded-md border border-border bg-background text-center"
+                  />
+                  <span className="text-muted">/ {doc.pageCount}</span>
+                </div>
+                <ToolbarButton label="Next page" onClick={() => goToPage(currentPage + 1)} disabled={currentPage >= doc.pageCount}>
+                  <ChevronDown className="h-4 w-4" aria-hidden />
+                </ToolbarButton>
+                <Divider />
+                <ToolbarButton label={fullscreen ? "Leave full screen" : "Full screen"} onClick={toggleFullscreen}>
+                  {fullscreen ? <Minimize className="h-4 w-4" aria-hidden /> : <Maximize className="h-4 w-4" aria-hidden />}
+                </ToolbarButton>
+              </div>
             </div>
 
             {signatureOpen && (

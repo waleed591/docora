@@ -1,3 +1,5 @@
+import type { EditorFont } from "@/lib/editor/fonts";
+export type { EditorFont };
 export interface PageSize {
   width: number;
   height: number;
@@ -15,6 +17,7 @@ export type MarkupKind = "highlight" | "underline" | "strikeout";
 export type Tool =
   | "select"
   | "text"
+  | "edittext"
   | "line"
   | "arrow"
   | "rect"
@@ -45,6 +48,10 @@ export interface TextObject extends Base {
   italic: boolean;
   underline: boolean;
   align: TextAlign;
+  /** Helvetica when missing. */
+  font?: EditorFont;
+  /** The box that covers the original line when this retypes text that is already in the PDF. */
+  coverId?: string;
 }
 
 /** A line, or an arrow with its head at (x2, y2). */

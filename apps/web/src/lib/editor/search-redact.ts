@@ -1,8 +1,13 @@
 import type { Rect4 } from "@/lib/editor/types";
+import type { EditorFont } from "@/lib/editor/fonts";
 
 /** A piece of text on a page, in PDF points from the top-left of the page as displayed. */
 export interface TextItem {
   str: string;
+    /** The font size, the baseline and a guess at the font family, when they are known. */   
+    size?: number;  
+    baseline?: number; 
+    font?: EditorFont;
   x: number;
   y: number;
   w: number;

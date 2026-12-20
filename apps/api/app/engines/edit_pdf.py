@@ -52,6 +52,7 @@ class TextObject:
     italic: bool = False
     underline: bool = False
     align: str = "left"  # "left", "center" or "right", relative to the widest line
+    font: str = "helvetica"  # "helvetica", "times" or "courier"
 
 
 @dataclass(frozen=True)
@@ -203,18 +204,26 @@ def _prepare_images(objects: list[EditObject]) -> dict[ImageObject, ImageReader]
     return prepared
 
 
-def _font_name(bold: bool, italic: bool) -> str:
+_FONT_FAMILIES = {
+    "helvetica": ("Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique"),
+    "times": ("Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"),
+    "courier": ("Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"),
+}
+
+
+def _font_name(font: str, bold: bool, italic: bool) -> str:
+    plain, bold_name, italic_name, both = _FONT_FAMILIES.get(font, _FONT_FAMILIES["helvetica"])
     if bold and italic:
-        return "Helvetica-BoldOblique"
+        return both
     if bold:
-        return "Helvetica-Bold"
+        return bold_name
     if italic:
-        return "Helvetica-Oblique"
-    return "Helvetica"
+        return italic_name
+    return plain
 
 
 def _draw_text(pdf: canvas.Canvas, obj: TextObject, page_height: float) -> None:
-    font = _font_name(obj.bold, obj.italic)
+    font = _font_name(obj.font, obj.bold, obj.italic)
     pdf.setFont(font, obj.size)
     pdf.setFillColorRGB(*obj.color)
     pdf.setStrokeColorRGB(*obj.color)

@@ -1,33 +1,22 @@
+import Link from "next/link";
 import { Check } from "lucide-react";
 import { Container } from "@/components/ui/Container";
 import { Reveal } from "@/components/ui/Reveal";
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { buttonStyles } from "@/components/ui/button-styles";
-import { cn } from "@/lib/cn";
 
-// Placeholder prices and limits. Confirm real numbers before launch.
-const PLANS = [
-  {
-    name: "Free",
-    price: "£0",
-    blurb: "For occasional document tasks.",
-    features: ["Limited daily processing", "Basic document tools", "Smaller file sizes", "Limited AI usage"],
-    featured: false,
-  },
-  {
-    name: "Pro",
-    price: "£7",
-    blurb: "For people who work with documents every day.",
-    features: ["Higher daily limits", "Batch processing", "Advanced OCR", "AI document analysis", "Larger files", "Ad-free experience"],
-    featured: true,
-  },
-  {
-    name: "Business",
-    price: "£19",
-    blurb: "For teams that share document workflows.",
-    features: ["Everything in Pro", "Team workspace", "Higher limits", "Business document extraction"],
-    featured: false,
-  },
+const INCLUDED = [
+  "All PDF, image, Office and OCR tools, with no account needed",
+  "Edit PDF: text, drawing, images, signatures, annotations, redaction and passwords",
+  "Convert PDFs to Word, Excel and PowerPoint, and Word, Excel and PowerPoint to PDF",
+  "Dates and amounts, Compare PDFs and Extract tables, with nothing sent to any outside service",
+  "AI tools (summaries, chat, invoice and contract extraction, translation) with a free account: 20 requests per 24 hours, 5 per minute",
+  "No ads",
+];
+
+const LATER = [
+  { name: "Pro", blurb: "Higher limits and batch processing for people who work with documents every day." },
+  { name: "Business", blurb: "Shared workspaces for teams." },
 ];
 
 export function Pricing() {
@@ -36,47 +25,54 @@ export function Pricing() {
       <Container>
         <SectionHeading
           eyebrow="Pricing"
-          title="Simple plans that grow with you"
-          description="Placeholder pricing for the preview. Some features listed here are still being built, and payments are switched off until launch."
+          title="Free while we're in preview"
+          description="Everything listed here works today and costs nothing. Paid plans may come later, and nothing will be charged without your agreement."
         />
-        <div className="mt-12 grid gap-5 lg:grid-cols-3">
-          {PLANS.map((plan, i) => (
-            <Reveal key={plan.name} delay={i * 0.06} className="h-full">
-              <div
-                className={cn(
-                  "relative flex h-full flex-col rounded-3xl border bg-surface p-7",
-                  plan.featured ? "border-accent shadow-pop" : "border-border shadow-card",
-                )}
-              >
-                {plan.featured && (
-                  <span className="absolute -top-3 left-7 rounded-full bg-accent px-3 py-1 text-xs font-semibold text-white">
-                    Most popular
-                  </span>
-                )}
-                <h3 className="text-lg font-semibold">{plan.name}</h3>
-                <p className="mt-1 text-sm text-muted">{plan.blurb}</p>
-                <p className="mt-6 flex items-baseline gap-1">
-                  <span className="text-4xl font-semibold tracking-tight">{plan.price}</span>
-                  <span className="text-sm text-muted">/ month</span>
-                </p>
-                <ul className="mt-6 flex-1 space-y-3 text-sm">
-                  {plan.features.map((f) => (
-                    <li key={f} className="flex items-start gap-2.5">
-                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent-text" aria-hidden />
-                      {f}
-                    </li>
-                  ))}
-                </ul>
-                <button
-                  type="button"
-                  disabled
-                  className={buttonStyles({ variant: plan.featured ? "primary" : "secondary", className: "mt-8 w-full" })}
-                >
-                  Not available yet
-                </button>
+        <div className="mx-auto mt-12 grid max-w-4xl gap-5 lg:grid-cols-[1.4fr_1fr]">
+          <Reveal className="h-full">
+            <div className="relative flex h-full flex-col rounded-3xl border border-accent bg-surface p-7 shadow-pop">
+              <h3 className="text-lg font-semibold">Free</h3>
+              <p className="mt-1 text-sm text-muted">For everyone during the preview.</p>
+              <p className="mt-6 flex items-baseline gap-1">
+                <span className="text-4xl font-semibold tracking-tight">£0</span>
+              </p>
+              <ul className="mt-6 flex-1 space-y-3 text-sm">
+                {INCLUDED.map((feature) => (
+                  <li key={feature} className="flex items-start gap-2.5">
+                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-accent-text" aria-hidden />
+                    {feature}
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+                <Link href="/#tools" className={buttonStyles({ className: "w-full sm:w-auto" })}>
+                  Browse the tools
+                </Link>
+                <Link href="/account" className={buttonStyles({ variant: "secondary", className: "w-full sm:w-auto" })}>
+                  Create a free account
+                </Link>
               </div>
-            </Reveal>
-          ))}
+              <p className="mt-4 text-xs text-muted">
+                Files are limited to 25 MB and PDFs to 500 pages (fewer for some tools). Limits apply to protect the service and may change.
+              </p>
+            </div>
+          </Reveal>
+
+          <Reveal delay={0.06} className="h-full">
+            <div className="flex h-full flex-col rounded-3xl border border-border bg-surface p-7 shadow-card">
+              <h3 className="text-lg font-semibold">Coming later</h3>
+              <p className="mt-1 text-sm text-muted">Not available yet, with no prices set.</p>
+              <ul className="mt-6 space-y-5 text-sm">
+                {LATER.map((plan) => (
+                  <li key={plan.name}>
+                    <p className="font-medium">{plan.name}</p>
+                    <p className="mt-1 text-muted">{plan.blurb}</p>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-auto pt-6 text-xs text-muted">Payments are switched off. We will announce any paid plan before it launches.</p>
+            </div>
+          </Reveal>
         </div>
       </Container>
     </section>

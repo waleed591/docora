@@ -8,9 +8,11 @@ interface Props {
 
 export function ToolPage({ title, description, children }: Props) {
   return (
-    <Container className="max-w-3xl py-14 sm:py-20">
-      <h1 className="text-center text-3xl font-semibold tracking-tight sm:text-5xl">{title}</h1>
-      <p className="mx-auto mt-4 mb-10 max-w-xl text-center text-lg text-muted">{description}</p>
+    <Container className="max-w-4xl py-6 sm:py-8">
+      <div className="mb-6">
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
+        <p className="mt-1.5 max-w-2xl text-muted">{description}</p>
+      </div>
       {children}
     </Container>
   );

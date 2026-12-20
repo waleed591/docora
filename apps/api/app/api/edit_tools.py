@@ -67,6 +67,7 @@ class TextIn(BaseModel):
     italic: bool = False
     underline: bool = False
     align: Literal["left", "center", "right"] = "left"
+    font: Literal["helvetica", "times", "courier"] = "helvetica"
 
 
 class LineIn(BaseModel):
@@ -249,7 +250,7 @@ def edit_pdf_route(
             objects.append(
                 TextObject(
                     item.page, item.x, item.y, text, item.size, hex_to_rgb(item.color),
-                    bold=item.bold, italic=item.italic, underline=item.underline, align=item.align,
+                    bold=item.bold, italic=item.italic, underline=item.underline, align=item.align, font=item.font,
                 )
             )
         elif isinstance(item, LineIn):

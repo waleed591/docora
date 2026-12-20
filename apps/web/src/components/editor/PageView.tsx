@@ -19,7 +19,9 @@ import { isAnnotation, isMeaningfulDraft, makeShape, translateObject, type DrawS
 import { clampPoint, constrainEnd, moveHandle, type HandleId } from "@/lib/editor/shapes";
 import { underlineBars } from "@/lib/editor/text-layout";
 import { measureLine } from "@/lib/editor/text-metrics";
-import { EDITOR_FONT, LINE_HEIGHT } from "@/lib/editor/text-rules";
+import { toEditableLines, type EditableLine } from "@/lib/editor/edit-existing";
+import { fontStack } from "@/lib/editor/fonts";
+import { LINE_HEIGHT } from "@/lib/editor/text-rules";
 import type {
   AnnotationObject,
   DrawnObject,
@@ -126,6 +128,7 @@ interface Props {
   onPlaceNote: (page: number, x: number, y: number) => void;
   onCreateMarkup: (page: number, kind: MarkupKind, rects: Rect4[]) => void;
   onCreateRedaction: (page: number, rects: Rect4[]) => void;
+  onEditLine: (page: number, line: EditableLine, background: string) => void;
   onCreate: (draft: ShapeDraft) => void;
   onSelect: (id: string | null) => void;
   /** While dragging, the object as it would look. Null when the drag ends. */
@@ -156,6 +159,7 @@ export function PageView({
   onPlaceNote,
   onCreateMarkup,
   onCreateRedaction,
+  onEditLine,
   onCreate,
   onSelect,
   onPreview,
@@ -178,7 +182,7 @@ export function PageView({
   const [draft, setDraft] = useState<ShapeDraft | null>(null);
   const [markDraft, setMarkDraft] = useState<MarkDraft | null>(null);
   const [textBoxes, setTextBoxes] = useState<TextBox[] | null>(null);
-  const shift = useMemo(() => measureBaselineShift(), []);
+  const [lines, setLines] = useState<EditableLine[] | null>(null);
 
   const density = Math.min(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1, 2);
   const target = Math.round(Math.min(Math.max(size.width, size.height) * scale * density, MAX_CANVAS_SIDE));
@@ -244,6 +248,47 @@ export function PageView({
       cancelled = true;
     };
   }, [needsText, textBoxes, doc, pageNumber]);
+
+  // The lines of existing text are read once, the first time Edit existing text is chosen.
+  useEffect(() => {
+    if (tool !== "edittext" || lines !== null) return;
+    let cancelled = false;
+    doc
+      .textItems(pageNumber)
+      .then(({ items, turned }) => {
+        if (!cancelled) setLines(turned ? [] : toEditableLines(items));
+      })
+      .catch((error: unknown) => {
+        console.warn("Could not read the text of page", pageNumber, error);
+        if (!cancelled) setLines([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tool, lines, doc, pageNumber]);
+
+  /** The colour of the page beside a line, so a cover over it blends in. White if it can't be told. */
+  function sampleBackground(line: EditableLine): string {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (!canvas || !context || size.width === 0) return "#ffffff";
+    try {
+      const factor = canvas.width / size.width;
+      const middle = ((line.rect[1] + line.rect[3]) / 2) * factor;
+      const read = (x: number): [number, number, number] => {
+        const clamped = Math.min(Math.max(Math.round(x * factor), 0), canvas.width - 1);
+        const [r, g, b] = context.getImageData(clamped, Math.round(middle), 1, 1).data;
+        return [r, g, b];
+      };
+      const left = read(line.rect[0] - 3);
+      const right = read(line.rect[2] + 3);
+      if (left.some((value, index) => Math.abs(value - right[index]) > 24)) return "#ffffff";
+      const hex = (value: number) => Math.round(value).toString(16).padStart(2, "0");
+      return `#${hex((left[0] + right[0]) / 2)}${hex((left[1] + right[1]) / 2)}${hex((left[2] + right[2]) / 2)}`;
+    } catch {
+      return "#ffffff";
+    }
+  }
 
   // Releasing the button anywhere ends an eraser sweep.
   useEffect(() => {
@@ -642,7 +687,7 @@ export function PageView({
           const lines = object.text.split("\n");
           const bars = object.underline
             ? underlineBars(
-                lines.map((text) => ({ text, width: measureLine(text, object.size, object.bold, object.italic) })),
+                lines.map((text) => ({ text, width: measureLine(text, object.size, object.bold, object.italic, object.font) })),
                 object.size,
                 object.align,
               )
@@ -670,14 +715,14 @@ export function PageView({
               )}
               style={{
                 left: object.x * scale,
-                top: (object.y + shift * object.size) * scale,
+                top: (object.y + measureBaselineShift(object.font) * object.size) * scale,
                 fontSize: object.size * scale,
                 lineHeight: LINE_HEIGHT,
                 color: object.color,
                 fontWeight: object.bold ? 700 : 400,
                 fontStyle: object.italic ? "italic" : "normal",
                 textAlign: object.align,
-                fontFamily: EDITOR_FONT,
+                fontFamily: fontStack(object.font),
                 fontKerning: "none",
                 fontVariantLigatures: "none",
                 whiteSpace: "pre",
@@ -693,7 +738,7 @@ export function PageView({
                   className="absolute"
                   style={{
                     left: bar.left * scale,
-                    top: (bar.top - shift * object.size) * scale,
+                    top: (bar.top - measureBaselineShift(object.font) * object.size) * scale,
                     width: bar.width * scale,
                     height: bar.height * scale,
                     backgroundColor: object.color,
@@ -732,6 +777,43 @@ export function PageView({
         interactive={annotationInteractive}
         handlers={redactionHandlers}
       />
+
+      {tool === "edittext" && !disabled && lines && (
+        <div className="absolute inset-0 overflow-hidden" style={{ pointerEvents: "none" }}>
+          {lines.length === 0 && (
+            <p className="absolute left-2 top-2 rounded bg-black/70 px-2 py-1 text-xs text-white">
+              No editable text found on this page. Scans and turned pages can&apos;t be retyped here.
+            </p>
+          )}
+          {lines.map((line, index) => (
+            <div
+              key={index}
+              role="button"
+              tabIndex={0}
+              aria-label={`Retype the line: ${line.text.slice(0, 40)}`}
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                event.preventDefault();
+                onEditLine(pageNumber, line, sampleBackground(line));
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  onEditLine(pageNumber, line, sampleBackground(line));
+                }
+              }}
+              className="absolute cursor-pointer rounded-sm hover:bg-blue-500/10 hover:outline hover:outline-1 hover:outline-blue-500 focus:outline focus:outline-2 focus:outline-blue-500"
+              style={{
+                left: line.rect[0] * scale,
+                top: line.rect[1] * scale,
+                width: (line.rect[2] - line.rect[0]) * scale,
+                height: (line.rect[3] - line.rect[1]) * scale,
+                pointerEvents: "auto",
+              }}
+            />
+          ))}
+        </div>
+      )}
 
       {(selectedShape || selectedImage) && tool === "select" && (
         <svg

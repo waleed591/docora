@@ -17,6 +17,7 @@ import { AnnotationControls, MarkupToolPanel } from "@/components/editor/Annotat
 import { buttonStyles } from "@/components/ui/button-styles";
 import { MAX_CROP_SUM, MAX_IMAGE_SIZE, MIN_IMAGE_SIZE, normalizeAngle, setCrop, setImageSize } from "@/lib/editor/images";
 import { isMarkupTool } from "@/lib/editor/markup";
+import { FONT_OPTIONS, type EditorFont } from "@/lib/editor/fonts";
 import { describeCounts, type DrawStyle, type ObjectPatch } from "@/lib/editor/objects";
 import { MAX_REDACT_PAGES, MAX_REDACT_RECTS } from "@/lib/editor/redact";
 import { MAX_STROKE, MIN_STROKE } from "@/lib/editor/shapes";
@@ -275,7 +276,23 @@ function TextControls({
       />
 
       <div>
-        <p className="text-sm font-medium">Style</p>
+        <label htmlFor="editor-font" className="block text-sm font-medium">
+          Font
+        </label>
+        <select
+          id="editor-font"
+          value={selected.font ?? "helvetica"}
+          disabled={disabled}
+          onChange={(event) => onChange({ font: event.target.value as EditorFont }, `font:${selected.id}`)}
+          className={`${field} mt-1.5`}
+        >
+          {FONT_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <p className="mt-3 text-sm font-medium">Style</p>
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           <Toggle label="Bold" icon={Bold} pressed={selected.bold} disabled={disabled} onClick={() => onChange({ bold: !selected.bold }, `bold:${selected.id}`)} />
           <Toggle label="Italic" icon={Italic} pressed={selected.italic} disabled={disabled} onClick={() => onChange({ italic: !selected.italic }, `italic:${selected.id}`)} />
@@ -566,7 +583,7 @@ export function PropertiesPanel({
   return (
     <aside
       aria-label="Properties"
-      className="max-h-72 w-full shrink-0 overflow-y-auto border-t border-border bg-surface p-4 lg:max-h-none lg:w-72 lg:border-l lg:border-t-0"
+      className="max-h-72 w-full shrink-0 overflow-y-auto border-t border-border bg-surface p-4 lg:max-h-none lg:w-80 lg:border-l lg:border-t-0"
     >
       <h2 className="text-sm font-semibold">Properties</h2>
 
@@ -584,6 +601,12 @@ export function PropertiesPanel({
             <ShapeControls selected={selected} drawStyle={drawStyle} disabled={disabled} onChange={onChange} />
           )}
 
+          {selected.type === "text" && selected.coverId && (
+            <p className="rounded-lg border border-border bg-surface-2 p-3 text-xs text-muted">
+              This retypes a line that is already in the PDF. The original is covered, not removed, so its text is still in the file. Use Redact to remove it
+              for good. Deleting this also removes the cover.
+            </p>
+          )}
           <p className="text-xs text-muted">Page {selected.page}</p>
 
           <button type="button" onClick={onDelete} disabled={disabled} className={buttonStyles({ variant: "secondary", size: "sm" })}>
@@ -617,6 +640,7 @@ export function PropertiesPanel({
       ) : (
         <div className="mt-3 space-y-3 text-sm text-muted">
           {tool === "text" && <p>Click anywhere on a page to add a text box there.</p>}
+          {tool === "edittext" && <p>Click a line of the PDF&apos;s own text. It is covered with the page colour and retyped as a text box you can change. The original stays in the file under the cover.</p>}
           {isMarkupTool(tool) && <MarkupToolPanel tool={tool} markColors={markColors} disabled={disabled} onMarkColor={onMarkColor} />}
           {tool === "redact" && <RedactionToolPanel snap={redactSnap} disabled={disabled} onSnap={onRedactSnap} />}
           {tool === "note" && <p>Click on a page where you want a sticky note, then type the comment in the panel.</p>}
@@ -637,7 +661,7 @@ export function PropertiesPanel({
       )}
 
       <p className="mt-6 border-t border-border pt-3 text-xs text-muted">
-        Everything you add sits on top of the page, with text above drawings and images. Text and images that are already in the PDF
+        Everything you add sits on top of the page, with text above drawings and images. Existing text can be retyped with the Edit existing text tool. Images that are already in the PDF
         can&apos;t be edited here.
       </p>
     </aside>

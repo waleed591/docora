@@ -18,6 +18,9 @@ RULES: dict[str, Rule] = {
     "tools": Rule(60, 60),
     "preview": Rule(120, 60),  # live previews redraw while someone adjusts options
     "heavy": Rule(20, 600),  # OCR and Office conversion cost the most CPU
+    "convert": Rule(30, 600),  # PDF to Word, Excel and PowerPoint, background removal, flatten, repair, table extraction
+    "ai": Rule(30, 600),  # calls that may cost money, on top of each account's own allowance
+    "account": Rule(30, 600),  # registration, sign-in, password reset and the emails they send
     "unlock": Rule(10, 600),  # every attempt is a password guess
     "poll": Rule(300, 60),
     "download": Rule(60, 60),
@@ -25,8 +28,17 @@ RULES: dict[str, Rule] = {
     "read": Rule(120, 60),
 }
 
-UPLOAD_PATHS = {"/api/uploads", "/api/uploads/locked"}
+UPLOAD_PATHS = {"/api/uploads", "/api/uploads/locked", "/api/uploads/damaged"}
 HEAVY_PATHS = {"/api/tools/ocr-pdf", "/api/tools/image-to-text", "/api/tools/office-to-pdf"}
+CONVERT_PATHS = {
+    "/api/tools/pdf-to-word",
+    "/api/tools/pdf-to-excel",
+    "/api/tools/pdf-to-powerpoint",
+    "/api/tools/remove-background",
+    "/api/tools/flatten-pdf",
+    "/api/tools/repair-pdf",
+    "/api/tools/extract-tables",
+}
 
 
 def scaled(rule: Rule, multiplier: float) -> Rule:
@@ -55,6 +67,12 @@ def classify(method: str, path: str) -> str | None:
             return "unlock"
         if path in HEAVY_PATHS:
             return "heavy"
+        if path in CONVERT_PATHS:
+            return "convert"
+        if path.startswith("/api/tools/ai/"):
+            return "ai"
+        if path.startswith("/api/account/"):
+            return "account"
     return "tools"
 
 

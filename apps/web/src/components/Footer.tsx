@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { FileStack } from "lucide-react";
 import { Container } from "@/components/ui/Container";
 import { SITE } from "@/lib/site";
@@ -8,6 +9,11 @@ const PRODUCT = [
   { href: "/#security", label: "Security" },
   { href: "/#pricing", label: "Pricing" },
   { href: "/account", label: "Account" },
+];
+
+const LEGAL_LINKS = [
+  { href: "/privacy", label: "Privacy policy" },
+  { href: "/terms", label: "Terms of service" },
 ];
 
 export function Footer() {
@@ -31,21 +37,26 @@ export function Footer() {
           <ul className="mt-4 space-y-3 text-sm text-muted">
             {PRODUCT.map((l) => (
               <li key={l.href}>
-                <a href={l.href} className="transition-colors hover:text-foreground">
+                <Link href={l.href} className="transition-colors hover:text-foreground">
                   {l.label}
-                </a>
+                </Link>
               </li>
             ))}
           </ul>
         </nav>
 
-        <div>
+        <nav aria-label="Legal">
           <h3 className="text-sm font-semibold">Legal</h3>
           <ul className="mt-4 space-y-3 text-sm text-muted">
-            <li>Privacy policy (published before launch)</li>
-            <li>Terms of service (published before launch)</li>
+            {LEGAL_LINKS.map((l) => (
+              <li key={l.href}>
+                <Link href={l.href} className="transition-colors hover:text-foreground">
+                  {l.label}
+                </Link>
+              </li>
+            ))}
           </ul>
-        </div>
+        </nav>
       </Container>
       <div className="border-t border-border">
         <Container className="flex flex-col gap-2 py-6 text-sm text-muted sm:flex-row sm:items-center sm:justify-between">

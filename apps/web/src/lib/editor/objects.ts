@@ -17,6 +17,7 @@ import type {
   BoxObject,
   Crop,
   EditObject,
+  EditorFont,
   FreehandObject,
   ImageObject,
   LineObject,
@@ -82,7 +83,7 @@ export function newTextObject(
   page: number,
   x: number,
   y: number,
-  overrides: Partial<Pick<TextObject, "text" | "size" | "color" | "bold" | "italic" | "underline" | "align">> = {},
+  overrides: Partial<Pick<TextObject, "text" | "size" | "color" | "bold" | "italic" | "underline" | "align" | "font" | "coverId">> = {},
 ): TextObject {
   return {
     id,
@@ -145,7 +146,9 @@ export function updateObject(objects: readonly EditObject[], id: string, patch: 
 }
 
 export function removeObject(objects: readonly EditObject[], id: string): EditObject[] {
-  return objects.filter((object) => object.id !== id);
+  const target = objects.find((object) => object.id === id);
+  const coverId = target && target.type === "text" ? target.coverId : undefined;
+  return objects.filter((object) => object.id !== id && object.id !== coverId);
 }
 
 /** Keeps a position on its page, with a little left inside so text can't be lost off the edge. */
@@ -260,6 +263,7 @@ export type ExportObject =
       italic: boolean;
       underline: boolean;
       align: TextAlign;
+      font?: EditorFont;
     }
   | { type: "line" | "arrow"; page: number; x1: number; y1: number; x2: number; y2: number; color: string; width: number }
   | {
@@ -310,6 +314,7 @@ function toExportObject(object: EditObject, fileIdFor: (assetId: string) => stri
         italic: object.italic,
         underline: object.underline,
         align: object.align,
+        ...(object.font && object.font !== "helvetica" ? { font: object.font } : {}),
       };
     case "line":
     case "arrow":

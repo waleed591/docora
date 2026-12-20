@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { CalendarDays, FileText, MessageSquare, Search, Sparkles } from "lucide-react";
 import { Container } from "@/components/ui/Container";
 import { Reveal } from "@/components/ui/Reveal";
@@ -5,10 +6,10 @@ import { SectionHeading } from "@/components/ui/SectionHeading";
 import { buttonStyles } from "@/components/ui/button-styles";
 
 const POINTS = [
-  { icon: Sparkles, text: "Summaries and key points from long documents" },
-  { icon: MessageSquare, text: "Follow-up questions grounded in your file" },
-  { icon: CalendarDays, text: "Dates, amounts and names pulled out for you" },
-  { icon: Search, text: "Clear answers when the document doesn't contain the information" },
+  { icon: Sparkles, text: "Summaries of long documents (up to 50 pages)" },
+  { icon: MessageSquare, text: "Questions answered with page citations you can check" },
+  { icon: CalendarDays, text: "Dates and amounts listed with their pages" },
+  { icon: Search, text: "Invoice and contract details pulled into a table" },
 ];
 
 export function AiAssistant() {
@@ -20,7 +21,7 @@ export function AiAssistant() {
             align="left"
             eyebrow="AI document assistant"
             title="Ask your documents questions. Get answers from the page."
-            description="Upload a PDF and the assistant answers using only what's written in it. If something isn't in the document, it says so instead of guessing."
+            description="Upload a PDF and ask questions about it. Answers cite the pages they came from, so you can check them. If the document doesn't say, the assistant is told to say so instead of guessing."
           />
           <ul className="mt-8 space-y-4">
             {POINTS.map(({ icon: Icon, text }) => (
@@ -32,9 +33,12 @@ export function AiAssistant() {
               </li>
             ))}
           </ul>
-          <span className={buttonStyles({ variant: "secondary", className: "mt-8 cursor-default opacity-70" })}>
-            AI workspace · coming soon
-          </span>
+          <Link href="/tools/chat-pdf" className={buttonStyles({ className: "mt-8" })}>
+            Try Chat with PDF
+          </Link>
+          <p className="mt-3 text-sm text-muted">
+            Some AI tools send your document&apos;s text to an outside service and need a free account. You&apos;ll see exactly what is sent before you agree.
+          </p>
         </Reveal>
 
         <Reveal delay={0.1}>
@@ -53,7 +57,7 @@ export function AiAssistant() {
                 What is the notice period for termination?
               </div>
               <div className="max-w-[90%] rounded-2xl rounded-bl-md bg-surface-2 px-4 py-3 leading-relaxed">
-                Either party may terminate with 60 days days&apos; written notice.
+                Either party may terminate with 60 days&apos; written notice.
                 <span className="mt-2 flex">
                   <span className="rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-accent-text">
                     Source: page 4
@@ -64,7 +68,7 @@ export function AiAssistant() {
                 Who is the auditor?
               </div>
               <div className="max-w-[90%] rounded-2xl rounded-bl-md bg-surface-2 px-4 py-3 leading-relaxed">
-                I couldn&apos; find an auditor mentioned in this document.
+                I couldn&apos;t find an auditor mentioned in this document.
               </div>
             </div>
           </div>

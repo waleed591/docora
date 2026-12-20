@@ -6,6 +6,7 @@ import { useHandoff } from "@/hooks/useHandoff";
 import { uploadFile, type UploadedFile } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import { setWorkFile } from "@/lib/workfile";
 
 interface Props {
   onChange: (file: UploadedFile | null) => void;
@@ -48,6 +49,8 @@ export function SingleFileUpload({
     controller.current = current;
     onChange(null);
     onFileSelected?.(file);
+    // The file can be carried to another tool through the Switch tool menu. Files from a special upload route can't.
+    setWorkFile(endpoint ? null : file);
     setState({ name: file.name, size: file.size, status: "uploading", progress: 0 });
 
     uploadFile(file, (p) => setState((s) => (s ? { ...s, progress: p } : s)), current.signal, endpoint)
@@ -63,7 +66,7 @@ export function SingleFileUpload({
       });
   }
 
-  // A file chosen on the homepage arrives here already selected.
+  // A file chosen on the homepage, or carried from another tool, arrives here already selected.
   useHandoff((files) => {
     if (files[0]) pick(files[0]);
   });
@@ -73,6 +76,7 @@ export function SingleFileUpload({
     setState(null);
     onChange(null);
     onFileSelected?.(null);
+    setWorkFile(null);
   }
 
   if (state) {

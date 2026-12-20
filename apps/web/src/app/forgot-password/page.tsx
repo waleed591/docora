@@ -1,4 +1,3 @@
-// src/app/forgot-password/page.tsx
 import type { Metadata } from "next";
 import { ForgotPasswordView } from "@/components/account/EmailFlows";
 import { ToolPage } from "@/components/tools/ToolPage";
