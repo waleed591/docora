@@ -6,6 +6,7 @@ import { buttonStyles } from "@/components/ui/button-styles";
 import { PdfSourcePreview } from "@/components/pdf/PdfSourcePreview";
 import { ResultCard } from "@/components/tools/ResultCard";
 import { SingleFileUpload } from "@/components/tools/SingleFileUpload";
+import { UseResultMenu } from "@/components/tools/UseResultMenu";
 import { useJob } from "@/hooks/useJob";
 import { API_URL, type JobInfo, type UploadedFile } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -92,7 +93,7 @@ export function SinglePdfTool({
         onReset={startOver}
         preview={previewResult}
       >
-        {resultExtra?.(file, phase.job)}
+        <UseResultMenu jobId={phase.job.id} name={phase.job.result_name ?? ""} /> then         {resultExtra?.(file, phase.job)}
       </ResultCard>
     );
   }

@@ -16,7 +16,7 @@ from app.api import (
     office_tools,
     pdf_tools,
     preview_tools,
-    result_text, edit_tools, flatten_tools, ai_tools, extract_tools, convert_tools, table_tools, account_routes, repair_tools,
+    result_text, edit_tools, flatten_tools, ai_tools, extract_tools, convert_tools, table_tools, account_routes, repair_tools, job_reuse,
     tools,
 )
 from app.config import get_settings
@@ -109,6 +109,7 @@ app.include_router(convert_tools.router)
 app.include_router(table_tools.router)
 app.include_router(account_routes.router)
 app.include_router(repair_tools.router)
+app.include_router(job_reuse.router)
 
 @app.get("/health", tags=["system"])
 def health() -> dict:

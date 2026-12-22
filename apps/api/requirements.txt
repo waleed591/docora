@@ -14,3 +14,4 @@ python-pptx
 onnxruntime
 numpy
 argon2-cffi
+pymupdf>=1.24

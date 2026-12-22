@@ -78,8 +78,10 @@ def test_redacted_text_stays_gone_in_a_protected_file(client, tmp_path):
     path = protected(client, tmp_path, pdf, [redaction], password=PASSWORD)
     plain = unlocked(path, PASSWORD, tmp_path)
     assert b"CLASSIFIEDNINE" not in everything_in(plain)
-    assert PdfReader(str(plain)).pages[0].extract_text().strip() == ""
-    assert "Public notes" in PdfReader(str(plain)).pages[1].extract_text()
+    
+    page1_text = PdfReader(str(plain)).pages[0].extract_text()
+    assert "CLASSIFIEDNINE" not in page1_text
+    assert "Second line" in page1_text
 
 
 def test_stamps_edits_and_a_password_work_together(client, tmp_path):

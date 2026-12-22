@@ -49,6 +49,7 @@ import { ThumbnailSidebar } from "@/components/editor/ThumbnailSidebar";
 import { ToolMenu, type MenuItem } from "@/components/editor/ToolMenu";
 import { ResultCard } from "@/components/tools/ResultCard";
 import { SingleFileUpload } from "@/components/tools/SingleFileUpload";
+import { UseResultMenu } from "@/components/tools/UseResultMenu";
 import { buttonStyles } from "@/components/ui/button-styles";
 import { useJob } from "@/hooks/useJob";
 import { usePageSizes } from "@/hooks/usePageSizes";
@@ -168,8 +169,8 @@ function ToolbarButton({
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        "inline-flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-lg px-2 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
-        pressed && "bg-accent-soft text-accent-text",
+        "inline-flex min-h-9 min-w-9 flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1 text-[11px] leading-tight text-zinc-300 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-40",
+        pressed && "bg-white/15 text-white",
       )}
     >
       {children}
@@ -177,7 +178,7 @@ function ToolbarButton({
   );
 }
 
-const Divider = () => <span aria-hidden className="mx-1 hidden h-6 w-px bg-border sm:block" />;
+const Divider = () => <span aria-hidden className="mx-1 hidden h-8 w-px bg-white/15 sm:block" />;
 
 export function EditorWorkspace() {
   const [file, setFile] = useState<UploadedFile | null>(null);
@@ -246,6 +247,12 @@ export function EditorWorkspace() {
   const busy = phase.kind === "processing";
   const showResult = phase.kind === "done";
   const hasUnsaved = (objects.length > 0 || stamping || protecting) && !showResult;
+
+  // Lets the Switch tool menu and the tool bar ask before leaving with unsaved edits.
+  useEffect(() => {
+    setUnsavedWork(hasUnsaved);
+    return () => setUnsavedWork(false);
+  }, [hasUnsaved]);
 
   /* ---------- layout and zoom ---------- */
 
@@ -718,12 +725,6 @@ export function EditorWorkspace() {
 
   /* ---------- the file, saving and starting over ---------- */
 
-    // Lets the Switch tool menu ask before leaving with unsaved edits.
-  useEffect(() => {
-    setUnsavedWork(hasUnsaved);
-    return () => setUnsavedWork(false);
-  }, [hasUnsaved]);
-
   function resetEditor() {
     setEditor(INITIAL);
     setSelectedId(null);
@@ -942,7 +943,9 @@ export function EditorWorkspace() {
             resetLabel="Edit another PDF"
             onReset={startOver}
             preview={!protecting}
-          />
+          >
+            {!protecting && <UseResultMenu jobId={phase.job.id} name={phase.job.result_name ?? ""} />}
+          </ResultCard>
         </div>
       )}
 
@@ -955,34 +958,37 @@ export function EditorWorkspace() {
               fullscreen ? "h-screen" : "h-[calc(100dvh-11rem)] min-h-[32rem] rounded-2xl shadow-card",
             )}
           >
-            <div role="toolbar" aria-label="Editor tools" className="flex items-start gap-2 border-b border-border bg-surface px-3 py-2">
+            <div role="toolbar" aria-label="Editor tools" className="flex items-start gap-2 border-b border-zinc-800 bg-zinc-900 px-3 py-1.5 text-zinc-200">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                 <ToolbarButton label="Show or hide page thumbnails" pressed={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)}>
-                  <PanelLeft className="h-4 w-4" aria-hidden />
+                  <PanelLeft className="h-5 w-5" aria-hidden />
+                  <span>Pages</span>
                 </ToolbarButton>
                 <Divider />
                 <ToolbarButton label="Undo (Ctrl+Z)" onClick={doUndo} disabled={busy || !canUndo(editor.history)}>
-                  <Undo2 className="h-4 w-4" aria-hidden />
+                  <Undo2 className="h-5 w-5" aria-hidden />
+                  <span>Undo</span>
                 </ToolbarButton>
                 <ToolbarButton label="Redo (Ctrl+Y)" onClick={doRedo} disabled={busy || !canRedo(editor.history)}>
-                  <Redo2 className="h-4 w-4" aria-hidden />
+                  <Redo2 className="h-5 w-5" aria-hidden />
+                  <span>Redo</span>
                 </ToolbarButton>
                 <Divider />
                 <ToolbarButton label="Select and move" pressed={tool === "select"} onClick={() => setTool("select")} disabled={busy}>
-                  <MousePointer2 className="h-4 w-4" aria-hidden />
-                  <span className="hidden lg:inline">Select</span>
+                  <MousePointer2 className="h-5 w-5 text-sky-400" aria-hidden />
+                  <span>Select</span>
                 </ToolbarButton>
-                <ToolMenu label="Text" icon={Type} items={textItems} disabled={busy} />
-                <ToolMenu label="Draw" icon={Pencil} items={drawItems} disabled={busy} />
-                <ToolMenu label="Mark up" icon={Highlighter} items={markItems} disabled={busy} />
-                <ToolMenu label="Redact" icon={EyeOff} items={redactItems} disabled={busy} />
-                <ToolMenu label="Insert" icon={ImagePlus} items={insertItems} disabled={busy} />
+                <ToolMenu label="Text" icon={Type} items={textItems} disabled={busy} tone="text-sky-400" />
+                <ToolMenu label="Draw" icon={Pencil} items={drawItems} disabled={busy} tone="text-emerald-400" />
+                <ToolMenu label="Mark up" icon={Highlighter} items={markItems} disabled={busy} tone="text-amber-400" />
+                <ToolMenu label="Redact" icon={EyeOff} items={redactItems} disabled={busy} tone="text-rose-400" />
+                <ToolMenu label="Insert" icon={ImagePlus} items={insertItems} disabled={busy} tone="text-violet-400" />
                 <ToolbarButton label="Eraser (removes marks you added)" pressed={tool === "eraser"} onClick={() => setTool("eraser")} disabled={busy}>
-                  <Eraser className="h-4 w-4" aria-hidden />
-                  <span className="hidden lg:inline">Eraser</span>
+                  <Eraser className="h-5 w-5 text-rose-400" aria-hidden />
+                  <span>Eraser</span>
                 </ToolbarButton>
                 <Divider />
-                <ToolMenu label="Document" icon={Stamp} items={documentItems} disabled={busy} />
+                <ToolMenu label="Document" icon={Stamp} items={documentItems} disabled={busy} tone="text-fuchsia-400" />
                 <input
                   ref={imageInputRef}
                   type="file"
@@ -992,7 +998,7 @@ export function EditorWorkspace() {
                 />
               </div>
 
-              <div className="shrink-0">
+              <div className="shrink-0 self-center">
                 <button
                   type="button"
                   onClick={save}
@@ -1132,9 +1138,9 @@ export function EditorWorkspace() {
               />
             </div>
 
-            <div role="toolbar" aria-label="View controls" className="flex flex-wrap items-center gap-1 border-t border-border bg-surface px-3 py-1.5">
-              <span className="mr-2 hidden text-xs text-muted md:inline">
-                Tool: <strong className="font-medium text-foreground">{TOOL_LABELS[tool] ?? "Select and move"}</strong>
+            <div role="toolbar" aria-label="View controls" className="flex flex-wrap items-center gap-1 border-t border-zinc-800 bg-zinc-900 px-3 py-1.5 text-zinc-200">
+              <span className="mr-2 hidden text-xs text-zinc-400 md:inline">
+                Tool: <strong className="font-medium text-white">{TOOL_LABELS[tool] ?? "Select and move"}</strong>
               </span>
               <div className="ml-auto flex flex-wrap items-center gap-1">
                 <ToolbarButton label="Zoom out" onClick={() => zoomBy(-1)}>
@@ -1178,9 +1184,9 @@ export function EditorWorkspace() {
                         event.currentTarget.blur();
                       }
                     }}
-                    className="h-8 w-12 rounded-md border border-border bg-background text-center"
+                    className="h-8 w-12 rounded-md border border-border bg-background text-center text-foreground"
                   />
-                  <span className="text-muted">/ {doc.pageCount}</span>
+                  <span className="text-zinc-400">/ {doc.pageCount}</span>
                 </div>
                 <ToolbarButton label="Next page" onClick={() => goToPage(currentPage + 1)} disabled={currentPage >= doc.pageCount}>
                   <ChevronDown className="h-4 w-4" aria-hidden />

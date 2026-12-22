@@ -15,8 +15,21 @@ export interface MenuItem {
   onSelect: () => void;
 }
 
-/** A toolbar button that opens a short list of related tools. */
-export function ToolMenu({ label, icon: Icon, items, disabled }: { label: string; icon: LucideIcon; items: MenuItem[]; disabled?: boolean }) {
+/** A toolbar button, icon over label, that opens a short list of related tools. */
+export function ToolMenu({
+  label,
+  icon: Icon,
+  items,
+  disabled,
+  tone = "text-sky-400",
+}: {
+  label: string;
+  icon: LucideIcon;
+  items: MenuItem[];
+  disabled?: boolean;
+  /** A text colour class for the icon. */
+  tone?: string;
+}) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -53,18 +66,19 @@ export function ToolMenu({ label, icon: Icon, items, disabled }: { label: string
         disabled={disabled}
         onClick={() => setOpen((value) => !value)}
         className={cn(
-          "inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm text-muted transition-colors hover:bg-surface-2 hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
-          current && "bg-accent-soft text-accent-text",
-          open && !current && "bg-surface-2 text-foreground",
+          "inline-flex min-h-9 min-w-12 flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1 text-[11px] leading-tight text-zinc-300 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-40",
+          (current || open) && "bg-white/15 text-white",
         )}
       >
-        <ButtonIcon className="h-4 w-4" aria-hidden />
-        <span className="hidden sm:inline">{label}</span>
-        <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden />
+        <ButtonIcon className={cn("h-5 w-5", tone)} aria-hidden />
+        <span className="inline-flex items-center gap-0.5">
+          {label}
+          <ChevronDown className="h-3 w-3 opacity-70" aria-hidden />
+        </span>
       </button>
 
       {open && (
-        <div role="menu" aria-label={label} className="absolute left-0 top-full z-30 mt-1 w-72 rounded-xl border border-border bg-surface p-1 shadow-pop">
+        <div role="menu" aria-label={label} className="absolute left-0 top-full z-30 mt-1 w-72 rounded-xl border border-border bg-surface p-1 text-foreground shadow-pop">
           {items.map((item) => (
             <button
               key={item.key}

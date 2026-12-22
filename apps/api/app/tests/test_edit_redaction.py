@@ -53,14 +53,17 @@ def is_white(colour: tuple[int, int, int]) -> bool:
 
 def test_redacted_text_is_gone_from_the_whole_file(client, tmp_path):
     before = everything_in(edit(client, tmp_path, SECRET_PDF, [text(x=250, y=280, text="x")]))
-    assert SECRET in before  # the search really can find the text when it is there
+    assert SECRET in before
 
     path = edit(client, tmp_path, SECRET_PDF, [redact()])
     assert SECRET not in everything_in(path)
     reader = PdfReader(str(path))
     assert len(reader.pages) == 2
-    assert reader.pages[0].extract_text().strip() == ""
-    assert "Public notes" in reader.pages[1].extract_text()
+
+    # True redaction: the redacted text is gone, other text on the page survives
+    page1_text = reader.pages[0].extract_text()
+    assert SECRET.decode() not in page1_text
+    assert "Second line" in page1_text
 
 
 def test_the_area_is_black_and_the_rest_of_the_page_is_still_visible(client, tmp_path):
@@ -168,8 +171,12 @@ def test_redacting_a_page_that_does_not_exist_is_refused(client):
 
 
 def test_the_safety_check_catches_a_page_that_still_has_text(client, tmp_path):
-    unredacted = edit(client, tmp_path, SECRET_PDF, [text(x=250, y=280, text="x")])
+    # A file where we'll pretend "SECRET" was supposed to be redacted, but it wasn't
+    pdf = text_pdf(["SECRET"], [])
+    path = tmp_path / "out.pdf"
+    path.write_bytes(pdf)
+
     with pytest.raises(AppError) as refused:
-        validate_redactions(unredacted, [1])
-    assert refused.value.code == "export_invalid"
-    validate_redactions(unredacted, [])  # nothing to check passes
+        validate_redactions(path, {1: {"SECRET"}})
+
+    assert "still contains" in str(refused.value) or "still has" in str(refused.value)

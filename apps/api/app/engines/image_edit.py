@@ -17,7 +17,12 @@ from app.engines.images import (
 
 logger = logging.getLogger("docora.image_edit")
 
-LEVELS = {"low": 85, "recommended": 72, "strong": 55}  # JPEG and WebP quality
+# Each level: JPEG/WebP quality, and the longest side in pixels to downscale to.
+LEVELS = {
+    "low": {"quality": 85, "max_side": 2400},
+    "recommended": {"quality": 72, "max_side": 1600},
+    "strong": {"quality": 55, "max_side": 1200},
+}
 OUTPUT_QUALITY = 92  # resized and cropped images are saved at high quality
 MAX_SIDE = 20000
 
@@ -40,9 +45,9 @@ def _encode(image: Image.Image, kind: str, quality: int, quantize: bool = False)
     if kind == "jpeg":
         if image.mode != "RGB":
             image = image.convert("RGB")
-        image.save(buffer, "JPEG", quality=quality, optimize=True, progressive=True)
+        image.save(buffer, "JPEG", quality=quality, optimize=True, progressive=True, subsampling=2)
     elif kind == "webp":
-        image.save(buffer, "WEBP", quality=quality, method=4)
+        image.save(buffer, "WEBP", quality=quality, method=6)
     else:
         if quantize:
             method = Image.Quantize.FASTOCTREE if image.mode == "RGBA" else Image.Quantize.MEDIANCUT
@@ -66,8 +71,11 @@ def _bundle(results: list[tuple[str, bytes]], kind: str, output: Path, zip_name:
 
 
 def compress_images(items: list[tuple[Path, str, str]], level: str, output: Path) -> tuple[str, str]:
-    """items are (path, original name, kind). Images that cannot be made smaller are returned unchanged."""
-    quality = LEVELS[level]
+    """items are (path, original name, kind). Images that cannot be made smaller are
+    returned unchanged."""
+    settings = LEVELS[level]
+    quality = settings["quality"]
+    max_side = settings["max_side"]
     _check_total_pixels([path for path, _name, _kind in items])
     try:
         used: set[str] = set()
@@ -76,6 +84,10 @@ def compress_images(items: list[tuple[Path, str, str]], level: str, output: Path
         for path, name, kind in items:
             original = path.read_bytes()
             image = _open(path, keep_alpha=(kind != "jpeg"))
+            if max(image.size) > max_side:
+                scale = max_side / max(image.size)
+                new_size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+                image = image.resize(new_size, Image.Resampling.LANCZOS)
             encoded = _encode(image, kind, quality, quantize=(level == "strong"))
             if len(encoded) < len(original):
                 data = encoded
@@ -84,7 +96,6 @@ def compress_images(items: list[tuple[Path, str, str]], level: str, output: Path
                 data = original
             out_name = unique_name(f"{Path(name).stem or 'image'}-compressed", EXTENSIONS[kind], used)
             results.append((out_name, data))
-
         if shrunk == 0:
             raise AppError(
                 "already_optimised",
@@ -104,7 +115,12 @@ def compress_images(items: list[tuple[Path, str, str]], level: str, output: Path
 
 
 def _target_size(
-    width: int, height: int, mode: str, percent: int | None, new_width: int | None, new_height: int | None
+    width: int,
+    height: int,
+    mode: str,
+    percent: int | None,
+    new_width: int | None,
+    new_height: int | None,
 ) -> tuple[int, int]:
     if mode == "percent" and percent:
         target = (round(width * percent / 100), round(height * percent / 100))
@@ -130,7 +146,6 @@ def resize_images(
     paths = [path for path, _name, _kind in items]
     _check_total_pixels(paths)
 
-    # Work out and check every output size before decoding anything.
     targets: list[tuple[int, int]] = []
     total_pixels = 0
     for path in paths:
@@ -148,7 +163,6 @@ def resize_images(
         targets.append(target)
     if total_pixels > MAX_TOTAL_PIXELS:
         raise AppError("resize_too_large", "These images would be too large together. Try fewer or smaller sizes.", 422)
-
     try:
         used: set[str] = set()
         results: list[tuple[str, bytes]] = []
