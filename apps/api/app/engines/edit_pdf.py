@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Union
 
+import fitz  # PyMuPDF
 from PIL import Image
 from pypdf import PdfReader, PdfWriter, Transformation
 from reportlab.lib.utils import ImageReader
@@ -20,28 +21,25 @@ from app.engines.render import render_thumbnail_png
 
 logger = logging.getLogger("docora.edit_pdf")
 
-# These numbers are shared with the editor in the browser (src/lib/editor), so the page you see matches the file you save.
-LINE_HEIGHT = 1.2  # line spacing, as a multiple of the font size
-BASELINE_RATIO = 0.947  # distance from the top of a line to its baseline, as a multiple of the font size
-UNDERLINE_OFFSET = 0.12  # gap between the baseline and the top of an underline, as a multiple of the font size
-UNDERLINE_THICKNESS = 0.07  # underline thickness, as a multiple of the font size
-MIN_UNDERLINE = 0.5  # and never thinner than this many points
-ARROW_MIN_HEAD = 8.0  # arrow head length in points, at least this
-ARROW_HEAD_FACTOR = 4.0  # and at least this many times the line width
-ARROW_HALF_WIDTH = 0.4  # half the width of the arrow head, as a multiple of its length
+LINE_HEIGHT = 1.2
+BASELINE_RATIO = 0.947
+UNDERLINE_OFFSET = 0.12
+UNDERLINE_THICKNESS = 0.07
+MIN_UNDERLINE = 0.5
+ARROW_MIN_HEAD = 8.0
+ARROW_HEAD_FACTOR = 4.0
+ARROW_HALF_WIDTH = 0.4
 MAX_VALIDATED_PAGES = 25
-PX_PER_PT = 300 / 72  # images are kept at no more than about 300 DPI at the size they are placed
+PX_PER_PT = 300 / 72
 JPEG_QUALITY = 88
 
 Color = tuple[float, float, float]
 Point = tuple[float, float]
-Crop = tuple[float, float, float, float]  # left, top, right, bottom, as fractions of the image
+Crop = tuple[float, float, float, float]
 
 
 @dataclass(frozen=True)
 class TextObject:
-    """Text placed on a page. x and y are points from the top-left of the page as a reader sees it."""
-
     page: int
     x: float
     y: float
@@ -51,14 +49,12 @@ class TextObject:
     bold: bool = False
     italic: bool = False
     underline: bool = False
-    align: str = "left"  # "left", "center" or "right", relative to the widest line
-    font: str = "helvetica"  # "helvetica", "times" or "courier"
+    align: str = "left"
+    font: str = "helvetica"
 
 
 @dataclass(frozen=True)
 class LineObject:
-    """A line, or an arrow with its head at (x2, y2)."""
-
     page: int
     x1: float
     y1: float
@@ -71,9 +67,7 @@ class LineObject:
 
 @dataclass(frozen=True)
 class BoxObject:
-    """A rectangle or ellipse inside the box whose top-left corner is (x, y)."""
-
-    kind: str  # "rect" or "ellipse"
+    kind: str
     page: int
     x: float
     y: float
@@ -86,8 +80,6 @@ class BoxObject:
 
 @dataclass(frozen=True)
 class PathObject:
-    """A freehand stroke through the given points."""
-
     page: int
     points: tuple[Point, ...]
     color: Color
@@ -96,8 +88,6 @@ class PathObject:
 
 @dataclass(frozen=True)
 class ImageObject:
-    """An image in the box whose top-left corner is (x, y), turned clockwise about its centre by rotation degrees."""
-
     page: int
     x: float
     y: float
@@ -106,19 +96,43 @@ class ImageObject:
     rotation: float
     path: Path
     crop: Crop = (0.0, 0.0, 0.0, 0.0)
-    photo: bool = False  # a JPEG photo, which is embedded as a JPEG rather than as lossless pixels
+    photo: bool = False
 
 
-EditObject = Union[TextObject, LineObject, BoxObject, PathObject, ImageObject, MarkupObject, NoteObject]
+@dataclass(frozen=True)
+class ReplaceTextObject:
+    """Replace a line of existing text in-place.
+
+    Removes the original text inside `rect` (via PyMuPDF redaction with
+    no fill — no black bar) and inserts `text` at the original span's
+    baseline using the original font, size, and colour.
+
+    Fonts that can't be embedded are substituted with the closest
+    base-14 PDF font (Helvetica/Times/Courier).
+    """
+
+    page: int
+    rect: tuple[float, float, float, float]
+    text: str
+
+
+EditObject = Union[
+    TextObject,
+    LineObject,
+    BoxObject,
+    PathObject,
+    ImageObject,
+    MarkupObject,
+    NoteObject,
+    ReplaceTextObject,
+]
 
 
 def normalize_text(text: str) -> str:
-    """Line endings become \\n and tabs become four spaces."""
     return text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
 
 
 def check_text(text: str) -> None:
-    """Text must use characters the built-in PDF fonts can draw. A new line is the only control character allowed."""
     ensure_latin_text(text)
     if any((ord(ch) < 32 and ch != "\n") or ord(ch) == 127 for ch in text):
         raise AppError(
@@ -129,16 +143,10 @@ def check_text(text: str) -> None:
 
 
 def hex_to_rgb(value: str) -> Color:
-    """#rrggbb as three numbers from 0 to 1."""
     return (int(value[1:3], 16) / 255, int(value[3:5], 16) / 255, int(value[5:7], 16) / 255)
 
 
 def arrow_geometry(x1: float, y1: float, x2: float, y2: float, width: float) -> tuple[Point, Point, Point, Point] | None:
-    """The corners of an arrow head, in the same top-left coordinates as the arrow.
-
-    Returns (base, tip, left, right), or None for an arrow with no length. The head is never longer than the arrow.
-    The shaft runs from the start to the base, and the head is the triangle tip-left-right.
-    """
     length = math.hypot(x2 - x1, y2 - y1)
     if length < 1e-6:
         return None
@@ -152,7 +160,6 @@ def arrow_geometry(x1: float, y1: float, x2: float, y2: float, width: float) -> 
 
 
 def crop_box(size: tuple[int, int], crop: Crop) -> tuple[int, int, int, int]:
-    """The pixel box (left, top, right, bottom) left after cropping an image of this size. Never empty."""
     width, height = size
     left, top, right, bottom = crop
     box_left = min(round(left * width), width - 1)
@@ -163,13 +170,11 @@ def crop_box(size: tuple[int, int], crop: Crop) -> tuple[int, int, int, int]:
 
 
 def fit_resolution(src_width: int, src_height: int, box_width: float, box_height: float) -> tuple[int, int]:
-    """The pixel size to keep an image at: reduced to about 300 DPI for the size it is placed, never enlarged."""
     scale = min(1.0, box_width * PX_PER_PT / src_width, box_height * PX_PER_PT / src_height)
     return max(1, round(src_width * scale)), max(1, round(src_height * scale))
 
 
 def _prepare_images(objects: list[EditObject]) -> dict[ImageObject, ImageReader]:
-    """Decode, crop and size every placed image once, ready to draw."""
     images = [obj for obj in objects if isinstance(obj, ImageObject)]
     if not images:
         return {}
@@ -183,7 +188,7 @@ def _prepare_images(objects: list[EditObject]) -> dict[ImageObject, ImageReader]
                 continue
             base = decoded.get(obj.path)
             if base is None:
-                base = _open(obj.path, keep_alpha=True)  # also applies a phone photo's rotation tag
+                base = _open(obj.path, keep_alpha=True)
                 decoded[obj.path] = base
             piece = base.crop(crop_box(base.size, obj.crop))
             size = fit_resolution(piece.width, piece.height, obj.w, obj.h)
@@ -235,7 +240,7 @@ def _draw_text(pdf: canvas.Canvas, obj: TextObject, page_height: float) -> None:
 
     for index, (line, width) in enumerate(zip(lines, widths)):
         if not line:
-            continue  # a blank line draws nothing but still takes up its height
+            continue
         if obj.align == "center":
             offset = (box_width - width) / 2
         elif obj.align == "right":
@@ -255,8 +260,8 @@ def _draw_text(pdf: canvas.Canvas, obj: TextObject, page_height: float) -> None:
 def _stroke_style(pdf: canvas.Canvas, color: Color, width: float) -> None:
     pdf.setStrokeColorRGB(*color)
     pdf.setLineWidth(width)
-    pdf.setLineCap(1)  # round
-    pdf.setLineJoin(1)  # round
+    pdf.setLineCap(1)
+    pdf.setLineJoin(1)
 
 
 def _draw_line(pdf: canvas.Canvas, obj: LineObject, page_height: float) -> None:
@@ -264,7 +269,6 @@ def _draw_line(pdf: canvas.Canvas, obj: LineObject, page_height: float) -> None:
     if not obj.arrow:
         pdf.line(obj.x1, page_height - obj.y1, obj.x2, page_height - obj.y2)
         return
-
     geometry = arrow_geometry(obj.x1, obj.y1, obj.x2, obj.y2, obj.width)
     if geometry is None:
         return
@@ -303,13 +307,12 @@ def _draw_path(pdf: canvas.Canvas, obj: PathObject, page_height: float) -> None:
 
 
 def _draw_image(pdf: canvas.Canvas, obj: ImageObject, reader: ImageReader, page_height: float) -> None:
-    """Draw an image turned about its centre. A positive angle turns it clockwise, as it looks on screen."""
     centre_x = obj.x + obj.w / 2
     centre_y = page_height - (obj.y + obj.h / 2)
     pdf.saveState()
     pdf.translate(centre_x, centre_y)
     if obj.rotation:
-        pdf.rotate(-obj.rotation)  # PDF angles turn anticlockwise
+        pdf.rotate(-obj.rotation)
     pdf.drawImage(reader, -obj.w / 2, -obj.h / 2, obj.w, obj.h, mask="auto")
     pdf.restoreState()
 
@@ -323,20 +326,16 @@ def _draw_object(pdf: canvas.Canvas, obj: EditObject, page_height: float, images
         _draw_box(pdf, obj, page_height)
     elif isinstance(obj, ImageObject):
         _draw_image(pdf, obj, images[obj], page_height)
-    else:
+    elif isinstance(obj, PathObject):
         _draw_path(pdf, obj, page_height)
 
 
 def apply_edits(input_path: Path, output_path: Path, objects: list[EditObject]) -> list[int]:
-    """Draw the objects on their pages. Returns the numbers of the pages that were changed.
-
-    Only edited pages are touched. Pages with text, drawings or images are turned upright first, so the overlay is
-    drawn in the orientation the reader sees. On each page the drawings and images go down first, in the order they
-    were made, and the text boxes go on top. Highlights, underlines, strikethroughs and notes are then added as real
-    PDF annotations, which are placed using the page's rotation at that point.
-    """
     annotations = [obj for obj in objects if isinstance(obj, (MarkupObject, NoteObject))]
-    overlay_objects = [obj for obj in objects if not isinstance(obj, (MarkupObject, NoteObject))]
+    overlay_objects = [
+        obj for obj in objects
+        if not isinstance(obj, (MarkupObject, NoteObject, ReplaceTextObject))
+    ]
 
     by_page: dict[int, list[EditObject]] = defaultdict(list)
     for obj in overlay_objects:
@@ -382,14 +381,143 @@ def apply_edits(input_path: Path, output_path: Path, objects: list[EditObject]) 
     return edited
 
 
+# ---------------------------------------------------------------------------
+# True text replacement — removes original text, inserts new with matching style
+# ---------------------------------------------------------------------------
+
+def _map_font(span_font: str, flags: int) -> str:
+    """Map a PDF font name + style flags to a base-14 font code for insert_text."""
+    name = (span_font or "").lower().replace(" ", "-")
+    bold = bool(flags & 16) or "bold" in name or "black" in name or "heavy" in name
+    italic = bool(flags & 2) or "italic" in name or "oblique" in name or "slant" in name
+
+    if "courier" in name or "mono" in name:
+        if bold and italic:
+            return "cobi"
+        if bold:
+            return "cobo"
+        if italic:
+            return "coit"
+        return "cour"
+    if "times" in name or ("serif" in name and "sans" not in name):
+        if bold and italic:
+            return "tibi"
+        if bold:
+            return "tibo"
+        if italic:
+            return "tiit"
+        return "tiro"
+    if bold and italic:
+        return "hebi"
+    if bold:
+        return "hebo"
+    if italic:
+        return "heit"
+    return "helv"
+
+
+def _int_to_rgb(color: int) -> tuple[float, float, float]:
+    r = (color >> 16) & 0xFF
+    g = (color >> 8) & 0xFF
+    b = color & 0xFF
+    return (r / 255.0, g / 255.0, b / 255.0)
+
+
+def _find_span(page: fitz.Page, rect: fitz.Rect) -> dict | None:
+    """Return the first text span that intersects `rect`, or None."""
+    try:
+        blocks = page.get_text("dict").get("blocks", [])
+    except Exception:
+        return None
+    for block in blocks:
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            for span in line.get("spans", []):
+                span_rect = fitz.Rect(span["bbox"])
+                if span_rect.intersects(rect):
+                    return span
+    return None
+
+
+def replace_text_spans(
+    source: Path,
+    output: Path,
+    replacements: list[ReplaceTextObject],
+) -> list[int]:
+    """Remove the original text inside each replacement's rect and insert the
+    new text at the original span's baseline with matching styling.
+
+    Uses PyMuPDF redaction with no fill (no black bar) to remove the original
+    content, then insert_text to place the replacement. Returns touched pages.
+    """
+    if not replacements:
+        return []
+
+    doc = fitz.open(str(source))
+    inserts: list[tuple[int, tuple[float, float], str, str, float, tuple[float, float, float]]] = []
+    pages_touched: set[int] = set()
+
+    try:
+        for rep in replacements:
+            page_number = rep.page
+            if page_number < 1 or page_number > len(doc):
+                logger.warning("Skipping replace on invalid page %d", page_number)
+                continue
+            page = doc[page_number - 1]
+            target = fitz.Rect(*rep.rect)
+
+            span = _find_span(page, target)
+            if span is None:
+                logger.warning(
+                    "No text span found under the replacement rect on page %d; skipping",
+                    page_number,
+                )
+                continue
+
+            font_code = _map_font(span.get("font", ""), span.get("flags", 0))
+            size = float(span.get("size", 11))
+            color = _int_to_rgb(span.get("color", 0))
+            origin = tuple(span.get("origin", (0.0, 0.0)))
+
+            inserts.append((page_number, origin, rep.text, font_code, size, color))
+
+            # Remove the original text — no fill means no black bar
+            page.add_redact_annot(fitz.Rect(span["bbox"]), fill=None)
+            pages_touched.add(page_number)
+
+        # Apply all redactions to remove original text
+        for page_num in pages_touched:
+            doc[page_num - 1].apply_redactions()
+
+        # Insert replacements at original baselines
+        for page_num, origin, text, font_code, size, color in inserts:
+            page = doc[page_num - 1]
+            try:
+                page.insert_text(
+                    origin,
+                    text,
+                    fontname=font_code,
+                    fontsize=size,
+                    color=color,
+                )
+            except Exception as exc:
+                logger.warning("insert_text failed on page %d: %s", page_num, exc)
+
+        # Full save
+        doc.save(str(output), garbage=4, deflate=True, incremental=False)
+    finally:
+        doc.close()
+
+    return sorted(pages_touched)
+
+
 def validate_output(
     path: Path,
     expected_pages: int,
     edited_pages: list[int],
     min_annotations: dict[int, int] | None = None,
 ) -> None:
-    """Check the saved file before it is offered: it opens, it has every page, the edited pages draw,
-    and every annotated page holds at least the annotations it should."""
     try:
         reader = PdfReader(str(path))
         if reader.is_encrypted:

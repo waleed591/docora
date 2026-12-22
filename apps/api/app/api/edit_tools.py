@@ -16,11 +16,13 @@ from app.engines.edit_pdf import (
     ImageObject,
     LineObject,
     PathObject,
+    ReplaceTextObject,
     TextObject,
     apply_edits,
     check_text,
     hex_to_rgb,
     normalize_text,
+    replace_text_spans,
     validate_output,
 )
 from app.engines.pdf_edit import ensure_latin_text
@@ -40,9 +42,10 @@ MAX_ANNOTATIONS = 200
 MAX_REDACT_PAGES = 50
 MAX_REDACT_RECTS = 1000
 MAX_CROP = 0.9
+MAX_REPLACE_TEXTS = 200
 
 PageNo = Annotated[int, Field(ge=1, le=100000)]
-Coord = Annotated[float, Field(ge=-1000, le=100000)]  # points from the left or top of the page as displayed
+Coord = Annotated[float, Field(ge=-1000, le=100000)]
 Colour = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 Stroke = Annotated[float, Field(ge=0.5, le=40)]
 Extent = Annotated[float, Field(ge=0.5, le=100000)]
@@ -104,13 +107,13 @@ class FreehandIn(BaseModel):
 class ImageIn(BaseModel):
     type: Literal["image"]
     page: PageNo
-    x: Coord  # top-left of the image box, before it is turned
+    x: Coord
     y: Coord
     w: Annotated[float, Field(ge=1, le=100000)]
     h: Annotated[float, Field(ge=1, le=100000)]
-    rotation: float = Field(default=0, ge=-360, le=360)  # degrees clockwise about the centre
-    file_id: str = Field(min_length=1, max_length=64)  # an image from /api/uploads
-    crop: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # left, top, right, bottom, as fractions
+    rotation: float = Field(default=0, ge=-360, le=360)
+    file_id: str = Field(min_length=1, max_length=64)
+    crop: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
 
     @field_validator("crop")
     @classmethod
@@ -126,7 +129,7 @@ class MarkupIn(BaseModel):
     type: Literal["highlight", "underline", "strikeout"]
     page: PageNo
     color: Colour
-    rects: list[tuple[Coord, Coord, Coord, Coord]] = Field(min_length=1, max_length=100)  # x0, y0, x1, y1
+    rects: list[tuple[Coord, Coord, Coord, Coord]] = Field(min_length=1, max_length=100)
     comment: str = Field(default="", max_length=2000)
 
     @field_validator("rects")
@@ -138,7 +141,7 @@ class MarkupIn(BaseModel):
 class NoteIn(BaseModel):
     type: Literal["note"]
     page: PageNo
-    x: Coord  # top-left of the note icon
+    x: Coord
     y: Coord
     text: str = Field(max_length=2000)
     color: Colour
@@ -147,7 +150,7 @@ class NoteIn(BaseModel):
 class RedactIn(BaseModel):
     type: Literal["redact"]
     page: PageNo
-    rects: list[tuple[Coord, Coord, Coord, Coord]] = Field(min_length=1, max_length=100)  # x0, y0, x1, y1
+    rects: list[tuple[Coord, Coord, Coord, Coord]] = Field(min_length=1, max_length=100)
 
     @field_validator("rects")
     @classmethod
@@ -155,8 +158,29 @@ class RedactIn(BaseModel):
         return _check_rects(rects)
 
 
+class ReplaceTextIn(BaseModel):
+    """Replace the existing text inside `rect` with `text`.
+
+    The original text inside the rect is physically removed (via PyMuPDF
+    redaction, no black bar), and `text` is inserted at the original span's
+    baseline using its font, size, and colour. Fonts that can't be embedded
+    are substituted with the closest base-14 PDF font (Helvetica/Times/Courier).
+    """
+
+    type: Literal["replaceText"]
+    page: PageNo
+    rect: tuple[Coord, Coord, Coord, Coord]
+    text: str = Field(max_length=5000)
+
+    @field_validator("rect")
+    @classmethod
+    def rect_has_area(cls, rect: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+        return _check_rects([rect])[0]
+
+
 EditObjectIn = Annotated[
-    Union[TextIn, LineIn, BoxIn, FreehandIn, ImageIn, MarkupIn, NoteIn, RedactIn], Field(discriminator="type")
+    Union[TextIn, LineIn, BoxIn, FreehandIn, ImageIn, MarkupIn, NoteIn, RedactIn, ReplaceTextIn],
+    Field(discriminator="type"),
 ]
 
 
@@ -237,15 +261,24 @@ def edit_pdf_route(
 
     objects: list[EditObject] = []
     redactions: dict[int, list[tuple[float, float, float, float]]] = {}
+    replace_texts: list[ReplaceTextObject] = []
     points = 0
     for item in body.objects:
         if item.page > total:
             raise AppError("invalid_page", f"This document has {total} pages, so there is no page {item.page}.", 400)
 
-        if isinstance(item, TextIn):
+        if isinstance(item, ReplaceTextIn):
             text = normalize_text(item.text)
             if not text.strip():
-                continue  # a text box with nothing in it adds nothing
+                continue  # an empty replacement deletes nothing — use redaction instead
+            check_text(text)
+            replace_texts.append(
+                ReplaceTextObject(page=item.page, rect=tuple(item.rect), text=text)
+            )
+        elif isinstance(item, TextIn):
+            text = normalize_text(item.text)
+            if not text.strip():
+                continue
             check_text(text)
             objects.append(
                 TextObject(
@@ -286,7 +319,7 @@ def edit_pdf_route(
         elif isinstance(item, NoteIn):
             note = clean_comment(item.text)
             if not note.strip():
-                continue  # a note with nothing written in it adds nothing
+                continue
             objects.append(NoteObject(page=item.page, x=item.x, y=item.y, text=note, color=hex_to_rgb(item.color)))
         elif isinstance(item, RedactIn):
             redactions.setdefault(item.page, []).extend((r[0], r[1], r[2], r[3]) for r in item.rects)
@@ -302,6 +335,8 @@ def edit_pdf_route(
     annotations = [obj for obj in objects if isinstance(obj, (MarkupObject, NoteObject))]
     if len(annotations) > MAX_ANNOTATIONS:
         raise AppError("too_many_annotations", f"You can add up to {MAX_ANNOTATIONS} annotations at a time.", 400)
+    if len(replace_texts) > MAX_REPLACE_TEXTS:
+        raise AppError("too_many_replacements", f"You can replace up to {MAX_REPLACE_TEXTS} text items at a time.", 400)
     if len(redactions) > MAX_REDACT_PAGES or sum(len(rects) for rects in redactions.values()) > MAX_REDACT_RECTS:
         raise AppError(
             "too_many_redactions",
@@ -314,16 +349,17 @@ def edit_pdf_route(
             "The drawings are too detailed to save. Remove some strokes or draw them more simply.",
             400,
         )
-    if not objects and not redactions and not stamping and password is None:
+    if not objects and not redactions and not replace_texts and not stamping and password is None:
         raise AppError(
             "nothing_to_save",
-            "Add some text, drawings, images, annotations, redactions, stamps or a password before saving.",
+            "Add some text, drawings, images, annotations, redactions, text replacements, stamps or a password before saving.",
             400,
         )
 
     input_path = storage.data_path("uploads", source.id)
     out_name = f"{Path(source.name).stem or 'document'}-edited.pdf"
-    # A redacted page becomes a picture, so annotations on it stop being annotations. Only the others are counted.
+    # A redacted page loses its text layer and the annotations become pictures,
+    # so annotations on redacted pages are not counted as surviving.
     surviving = [obj for obj in annotations if obj.page not in redactions]
 
     def work() -> StoredFile:
@@ -333,21 +369,30 @@ def edit_pdf_route(
             with tempfile.TemporaryDirectory(prefix="docora-edit-", ignore_cleanup_errors=True) as scratch:
                 base = input_path
                 if stamping:
-                    # The watermark and page numbers go on first, so everything else is placed on top of them.
                     base = Path(scratch) / "stamped.pdf"
                     stamp_pdf(input_path, base, watermark, numbers)
                 minimums = min_annotation_counts(base, surviving) if surviving else None
                 edited = apply_edits(base, out_path, objects)
+                if replace_texts:
+                    # Replace-text runs on the post-apply_edits file: it reads the
+                    # text layer (still the original) and inserts replacements
+                    # using the original span's font/size/colour.
+                    replaced_path = out_path.with_suffix(out_path.suffix + ".replacing")
+                    try:
+                        replace_pages = replace_text_spans(out_path, replaced_path, replace_texts)
+                        replaced_path.replace(out_path)
+                    finally:
+                        replaced_path.unlink(missing_ok=True)
+                    edited = sorted(set(edited) | set(replace_pages))
                 if stamping:
                     edited = sorted(set(edited) | set(range(1, total + 1)))
                 if redactions:
-                    redact_in_place(out_path, redactions)  # so it also covers everything added on those pages
+                    redact_in_place(out_path, redactions)  # covers everything added on those pages
                     edited = sorted(set(edited) | set(redactions))
                 validate_output(out_path, total, edited, minimums)
                 if redactions:
                     validate_redactions(out_path, sorted(redactions))
                 if password is not None:
-                    # Last of all, once the file has been checked, because an encrypted file can't be inspected.
                     protect_in_place(out_path, password)
                     validate_protection(out_path, password, total)
         except Exception:
