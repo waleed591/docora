@@ -32,6 +32,7 @@ import type {
   Point,
   Rect4,
   RedactObject,
+  ReplaceTextObject,
   ShapeObject,
   TextObject,
   Tool,
@@ -42,7 +43,7 @@ import { cn } from "@/lib/cn";
 const MAX_CANVAS_SIDE = 4096;
 const RENDER_DELAY_MS = 120;
 const DRAG_THRESHOLD_PX = 3;
-const MIN_POINT_GAP = 0.5; // points; closer samples add nothing to a stroke
+const MIN_POINT_GAP = 0.5;
 
 const DRAW_KIND: Partial<Record<Tool, ShapeDraft["kind"]>> = {
   line: "line",
@@ -111,16 +112,12 @@ interface Props {
   doc: PreviewDocument;
   pageNumber: number;
   size: PageSize;
-  /** CSS pixels per PDF point. */
   scale: number;
-  /** The objects on this page, with any drag in progress already applied. */
   objects: readonly EditObject[];
-  /** The images held by the editor, by id. */
   assets: Readonly<Record<string, Asset>>;
   selectedId: string | null;
   tool: Tool;
   drawStyle: DrawStyle;
-  /** Whether a new redaction follows the lines of text under it. */
   redactSnap: boolean;
   disabled: boolean;
   onAdd: (page: number, x: number, y: number) => void;
@@ -128,20 +125,17 @@ interface Props {
   onPlaceNote: (page: number, x: number, y: number) => void;
   onCreateMarkup: (page: number, kind: MarkupKind, rects: Rect4[]) => void;
   onCreateRedaction: (page: number, rects: Rect4[]) => void;
-  onEditLine: (page: number, line: EditableLine, background: string) => void;
+  onEditLine: (page: number, line: EditableLine) => void;
   onCreate: (draft: ShapeDraft) => void;
   onSelect: (id: string | null) => void;
-  /** While dragging, the object as it would look. Null when the drag ends. */
   onPreview: (object: EditObject | null) => void;
   onCommit: (object: EditObject) => void;
   onNudge: (id: string, dx: number, dy: number) => void;
   onDelete: (id: string) => void;
-  /** fresh is true for the first mark erased in a sweep. */
   onErase: (id: string, fresh: boolean) => void;
   onEditText: () => void;
 }
 
-/** One page: the drawn PDF, with the editable objects laid over it in PDF points. */
 export function PageView({
   doc,
   pageNumber,
@@ -197,8 +191,13 @@ export function PageView({
 
   const annotations = objects.filter(isAnnotation) as AnnotationObject[];
   const redactions = objects.filter((object): object is RedactObject => object.type === "redact");
+  const replaceTexts = objects.filter((object): object is ReplaceTextObject => object.type === "replaceText");
   const drawn = objects.filter(
-    (object): object is DrawnObject => object.type !== "text" && object.type !== "redact" && !isAnnotation(object),
+    (object): object is DrawnObject =>
+      object.type !== "text" &&
+      object.type !== "replaceText" &&
+      object.type !== "redact" &&
+      !isAnnotation(object),
   );
   const texts = objects.filter((object): object is TextObject => object.type === "text");
   const selectedObject = drawn.find((object) => object.id === selectedId) ?? null;
@@ -206,7 +205,6 @@ export function PageView({
   const selectedImage: ImageObject | null = selectedObject && selectedObject.type === "image" ? selectedObject : null;
   const draftObject = useMemo(() => (draft ? makeShape("draft", draft, drawStyle, false) : null), [draft, drawStyle]);
 
-  // The page is redrawn when its size on screen changes, after a short pause so zooming stays smooth.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -230,7 +228,6 @@ export function PageView({
     };
   }, [doc, pageNumber, target]);
 
-  // The lines of text on this page are read once, the first time a markup or redact tool is chosen, so marks can snap to them.
   const needsText = marking || redacting;
   useEffect(() => {
     if (!needsText || textBoxes !== null) return;
@@ -249,7 +246,6 @@ export function PageView({
     };
   }, [needsText, textBoxes, doc, pageNumber]);
 
-  // The lines of existing text are read once, the first time Edit existing text is chosen.
   useEffect(() => {
     if (tool !== "edittext" || lines !== null) return;
     let cancelled = false;
@@ -267,21 +263,20 @@ export function PageView({
     };
   }, [tool, lines, doc, pageNumber]);
 
-  /** The colour of the page beside a line, so a cover over it blends in. White if it can't be told. */
-  function sampleBackground(line: EditableLine): string {
+  function sampleBackground(rect: Rect4): string {
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");
     if (!canvas || !context || size.width === 0) return "#ffffff";
     try {
       const factor = canvas.width / size.width;
-      const middle = ((line.rect[1] + line.rect[3]) / 2) * factor;
+      const middle = ((rect[1] + rect[3]) / 2) * factor;
       const read = (x: number): [number, number, number] => {
         const clamped = Math.min(Math.max(Math.round(x * factor), 0), canvas.width - 1);
         const [r, g, b] = context.getImageData(clamped, Math.round(middle), 1, 1).data;
         return [r, g, b];
       };
-      const left = read(line.rect[0] - 3);
-      const right = read(line.rect[2] + 3);
+      const left = read(rect[0] - 3);
+      const right = read(rect[2] + 3);
       if (left.some((value, index) => Math.abs(value - right[index]) > 24)) return "#ffffff";
       const hex = (value: number) => Math.round(value).toString(16).padStart(2, "0");
       return `#${hex((left[0] + right[0]) / 2)}${hex((left[1] + right[1]) / 2)}${hex((left[2] + right[2]) / 2)}`;
@@ -290,7 +285,6 @@ export function PageView({
     }
   }
 
-  // Releasing the button anywhere ends an eraser sweep.
   useEffect(() => {
     const stop = () => {
       sweepRef.current = false;
@@ -311,8 +305,6 @@ export function PageView({
     return clampPoint((event.clientX - box.left) / scale, (event.clientY - box.top) / scale, size);
   }
 
-  /* ---------- moving, erasing and selecting ---------- */
-
   function startMove(event: React.PointerEvent<HTMLElement | SVGElement>, object: EditObject) {
     if (disabled || event.button !== 0) return;
     event.stopPropagation();
@@ -324,7 +316,7 @@ export function PageView({
     }
     event.currentTarget.focus();
     onSelect(object.id);
-    if (object.type === "markup" || object.type === "redact") return; // these stay where they were made
+    if (object.type === "markup" || object.type === "redact" || object.type === "replaceText") return;
     moveRef.current = { object, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, moved: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -381,7 +373,7 @@ export function PageView({
         onDelete(object.id);
         break;
       case "Enter":
-        if (object.type === "text" || object.type === "note") {
+        if (object.type === "text" || object.type === "note" || object.type === "replaceText") {
           event.preventDefault();
           onEditText();
         }
@@ -391,8 +383,6 @@ export function PageView({
         break;
     }
   }
-
-  /* ---------- resizing shapes with their grab points ---------- */
 
   function startHandle(event: React.PointerEvent<SVGElement>, handle: HandleId) {
     if (disabled || event.button !== 0 || !selectedShape) return;
@@ -420,13 +410,10 @@ export function PageView({
     onPreview(null);
   }
 
-  /* ---------- resizing and turning images ---------- */
-
   function nextImage(drag: ImageDrag, point: Point, shiftKey: boolean): ImageObject {
     if (drag.handle === "rotate") {
       return { ...drag.object, rotation: angleFromPointer(drag.object, point[0], point[1], shiftKey) };
     }
-    // Shift switches the proportions setting for the length of the drag.
     return resizeImage(drag.object, drag.handle, point[0], point[1], drag.object.keepRatio !== shiftKey);
   }
 
@@ -453,8 +440,6 @@ export function PageView({
     if (commit && point) onCommit(nextImage(drag, point, event.shiftKey));
     onPreview(null);
   }
-
-  /* ---------- adding text and notes, placing images, marking up, redacting and drawing ---------- */
 
   function endFor(state: DrawState, point: Point, shiftKey: boolean): Point {
     if (!shiftKey || state.kind === "freehand") return point;
@@ -538,11 +523,9 @@ export function PageView({
       const rect = normalizeRect(mark.start[0], mark.start[1], point[0], point[1]);
       if (isMeaningfulRect(rect)) {
         if (mark.kind === "redact") {
-          // A redaction marks exactly what is drawn. With snapping on, that follows the lines of text under the box.
           const snapped = redactSnap && textBoxes ? snapRects(textBoxes, rect) : [];
           onCreateRedaction(pageNumber, snapped.length > 0 ? snapped : [rect]);
         } else {
-          // Over text the markup follows its lines. Over anything else it marks exactly the box that was dragged.
           const snapped = textBoxes ? snapRects(textBoxes, rect) : [];
           onCreateMarkup(pageNumber, mark.kind, (snapped.length > 0 ? snapped : [rect]).slice(0, MAX_MARKUP_RECTS));
         }
@@ -600,7 +583,6 @@ export function PageView({
     focus: (object) => onSelect(object.id),
   };
 
-  // While erasing, annotations are picked first, so a highlight over text can be erased without erasing the text.
   const hitsOnTop = tool === "eraser";
   const annotationHits = (
     <AnnotationHits
@@ -684,10 +666,10 @@ export function PageView({
       <div className="absolute inset-0 overflow-hidden" style={{ pointerEvents: "none" }}>
         {texts.map((object) => {
           const selected = object.id === selectedId;
-          const lines = object.text.split("\n");
+          const linesOfText = object.text.split("\n");
           const bars = object.underline
             ? underlineBars(
-                lines.map((text) => ({ text, width: measureLine(text, object.size, object.bold, object.italic, object.font) })),
+                linesOfText.map((text) => ({ text, width: measureLine(text, object.size, object.bold, object.italic, object.font) })),
                 object.size,
                 object.align,
               )
@@ -751,6 +733,62 @@ export function PageView({
         })}
       </div>
 
+      {/* Replacement text previews: original text will be removed on save */}
+      <div className="absolute inset-0 overflow-hidden" style={{ pointerEvents: "none" }}>
+        {replaceTexts.map((object) => {
+          const selected = object.id === selectedId;
+          const interactive = !disabled && (tool === "select" || tool === "eraser");
+          const [x0, y0, x1, y1] = object.rect;
+          const height = (y1 - y0) * scale;
+          const background = sampleBackground(object.rect);
+          return (
+            <div
+              key={object.id}
+              data-object-id={object.id}
+              role="button"
+              tabIndex={interactive ? 0 : -1}
+              aria-label={`Replacement text on page ${pageNumber}: ${object.text.slice(0, 40)}`}
+              aria-pressed={selected}
+              onPointerDown={(event) => {
+                if (!interactive || event.button !== 0) return;
+                event.stopPropagation();
+                event.preventDefault();
+                if (tool === "eraser") onErase(object.id, true);
+                else onSelect(object.id);
+              }}
+              onKeyDown={(event) => handleObjectKeyDown(event, object)}
+              onFocus={() => interactive && onSelect(object.id)}
+              onDoubleClick={() => {
+                onSelect(object.id);
+                onEditText();
+              }}
+              className={cn(
+                "absolute rounded-sm text-black",
+                selected
+                  ? "outline outline-2 outline-blue-500"
+                  : "outline outline-1 outline-dashed outline-blue-400/70",
+                interactive ? (tool === "eraser" ? "cursor-pointer" : "cursor-text") : "pointer-events-none",
+              )}
+              style={{
+                left: x0 * scale,
+                top: y0 * scale,
+                width: (x1 - x0) * scale,
+                height: Math.max(height, 6),
+                backgroundColor: background,
+                fontSize: Math.max(6, height * 0.8),
+                lineHeight: 1.1,
+                whiteSpace: "pre",
+                overflow: "visible",
+                pointerEvents: interactive ? "auto" : "none",
+                fontFamily: "Helvetica, Arial, sans-serif",
+              }}
+            >
+              {object.text === "" ? <span className="opacity-40">(empty)</span> : object.text}
+            </div>
+          );
+        })}
+      </div>
+
       {/* Annotations are drawn above everything else, as they are in the saved PDF. */}
       <AnnotationVisuals
         objects={annotations}
@@ -761,7 +799,6 @@ export function PageView({
       />
       {hitsOnTop && annotationHits}
 
-      {/* Redactions cover everything, including annotations, as they will in the saved file. */}
       <RedactionVisuals
         objects={redactions}
         size={size}
@@ -790,16 +827,16 @@ export function PageView({
               key={index}
               role="button"
               tabIndex={0}
-              aria-label={`Retype the line: ${line.text.slice(0, 40)}`}
+              aria-label={`Replace the line: ${line.text.slice(0, 40)}`}
               onPointerDown={(event) => {
                 event.stopPropagation();
                 event.preventDefault();
-                onEditLine(pageNumber, line, sampleBackground(line));
+                onEditLine(pageNumber, line);
               }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  onEditLine(pageNumber, line, sampleBackground(line));
+                  onEditLine(pageNumber, line);
                 }
               }}
               className="absolute cursor-pointer rounded-sm hover:bg-blue-500/10 hover:outline hover:outline-1 hover:outline-blue-500 focus:outline focus:outline-2 focus:outline-blue-500"

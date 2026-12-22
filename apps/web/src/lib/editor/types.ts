@@ -1,5 +1,6 @@
 import type { EditorFont } from "@/lib/editor/fonts";
 export type { EditorFont };
+
 export interface PageSize {
   width: number;
   height: number;
@@ -50,8 +51,19 @@ export interface TextObject extends Base {
   align: TextAlign;
   /** Helvetica when missing. */
   font?: EditorFont;
-  /** The box that covers the original line when this retypes text that is already in the PDF. */
+  /** Legacy: used when an older text box covered an existing line. */
   coverId?: string;
+}
+
+/**
+ * An existing line of text in the PDF that will be replaced in place when the
+ * file is saved. The backend removes the original text inside `rect` and
+ * inserts `text` at the same position using the original font, size and colour.
+ */
+export interface ReplaceTextObject extends Base {
+  type: "replaceText";
+  rect: Rect4;
+  text: string;
 }
 
 /** A line, or an arrow with its head at (x2, y2). */
@@ -129,4 +141,9 @@ export type ShapeObject = LineObject | BoxObject | FreehandObject;
 export type DrawnObject = ShapeObject | ImageObject;
 /** Everything that is saved as a real PDF annotation. */
 export type AnnotationObject = MarkupObject | NoteObject;
-export type EditObject = TextObject | DrawnObject | AnnotationObject | RedactObject;
+export type EditObject =
+  | TextObject
+  | ReplaceTextObject
+  | DrawnObject
+  | AnnotationObject
+  | RedactObject;

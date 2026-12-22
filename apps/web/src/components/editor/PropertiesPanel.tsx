@@ -28,6 +28,7 @@ import type {
   EditObject,
   ImageObject,
   MarkupKind,
+  ReplaceTextObject,
   ShapeObject,
   TextAlign,
   TextObject,
@@ -46,7 +47,6 @@ const TOOL_NAMES: Partial<Record<Tool, string>> = {
   pen: "freehand stroke",
 };
 
-/** A number box that lets you type freely, and applies the value as soon as it is valid. */
 function NumberField({
   id,
   label,
@@ -215,6 +215,45 @@ function FillControl({
       </label>
       {filled && <ColorControl id="editor-fill" label="Fill colour" value={color} disabled={disabled} onChange={onColor} />}
     </div>
+  );
+}
+
+function ReplaceTextControls({
+  selected,
+  disabled,
+  onChange,
+}: {
+  selected: ReplaceTextObject;
+  disabled: boolean;
+  onChange: (patch: ObjectPatch, key: string) => void;
+}) {
+  return (
+    <>
+      <div>
+        <label htmlFor="editor-text-input" className="block text-sm font-medium">
+          Replacement text
+        </label>
+        <textarea
+          id="editor-text-input"
+          value={selected.text}
+          rows={4}
+          maxLength={MAX_TEXT_LENGTH}
+          disabled={disabled}
+          onChange={(event) => onChange({ text: normalizeText(event.target.value) }, `retext:${selected.id}`)}
+          className="mt-1.5 w-full rounded-lg border border-border bg-background p-3 text-sm disabled:opacity-60"
+        />
+        {!isLatinText(selected.text) && (
+          <p role="alert" className="mt-1.5 text-xs text-red-600 dark:text-red-400">
+            Some characters can&apos;t be saved yet. Only Latin letters, numbers and common symbols work, so saving is
+            switched off until they&apos;re removed.
+          </p>
+        )}
+      </div>
+      <p className="rounded-lg border border-border bg-surface-2 p-3 text-xs text-muted">
+        When you save, the original line under this box is removed and replaced with this text. The original font, size
+        and colour are kept automatically.
+      </p>
+    </>
   );
 }
 
@@ -525,7 +564,7 @@ function RedactionToolPanel({
         </span>
       </label>
       <ul className="list-disc space-y-1 pl-5 text-xs">
-        <li>Saving rebuilds each redacted page as a picture, so none of its text stays selectable.</li>
+        <li>Saving removes the covered text from the file and paints each area black.</li>
         <li>
           At most {MAX_REDACT_PAGES} pages and {MAX_REDACT_RECTS} areas per save.
         </li>
@@ -552,7 +591,6 @@ interface Props {
   pageCount: number;
   disabled: boolean;
   onChange: (patch: ObjectPatch, key: string) => void;
-  /** Replaces the whole selected object. A null key means the change is its own undo step. */
   onReplace: (updated: EditObject, key: string | null) => void;
   onDelete: () => void;
 }
@@ -591,6 +629,8 @@ export function PropertiesPanel({
         <div className="mt-3 space-y-4">
           {selected.type === "text" ? (
             <TextControls selected={selected} disabled={disabled} onChange={onChange} />
+          ) : selected.type === "replaceText" ? (
+            <ReplaceTextControls selected={selected} disabled={disabled} onChange={onChange} />
           ) : selected.type === "redact" ? (
             <RedactionControls />
           ) : selected.type === "markup" || selected.type === "note" ? (
@@ -601,12 +641,6 @@ export function PropertiesPanel({
             <ShapeControls selected={selected} drawStyle={drawStyle} disabled={disabled} onChange={onChange} />
           )}
 
-          {selected.type === "text" && selected.coverId && (
-            <p className="rounded-lg border border-border bg-surface-2 p-3 text-xs text-muted">
-              This retypes a line that is already in the PDF. The original is covered, not removed, so its text is still in the file. Use Redact to remove it
-              for good. Deleting this also removes the cover.
-            </p>
-          )}
           <p className="text-xs text-muted">Page {selected.page}</p>
 
           <button type="button" onClick={onDelete} disabled={disabled} className={buttonStyles({ variant: "secondary", size: "sm" })}>
@@ -640,7 +674,12 @@ export function PropertiesPanel({
       ) : (
         <div className="mt-3 space-y-3 text-sm text-muted">
           {tool === "text" && <p>Click anywhere on a page to add a text box there.</p>}
-          {tool === "edittext" && <p>Click a line of the PDF&apos;s own text. It is covered with the page colour and retyped as a text box you can change. The original stays in the file under the cover.</p>}
+          {tool === "edittext" && (
+            <p>
+              Click a line of the PDF&apos;s own text. It will be replaced with your new wording when you save. The original
+              line is removed, not just covered.
+            </p>
+          )}
           {isMarkupTool(tool) && <MarkupToolPanel tool={tool} markColors={markColors} disabled={disabled} onMarkColor={onMarkColor} />}
           {tool === "redact" && <RedactionToolPanel snap={redactSnap} disabled={disabled} onSnap={onRedactSnap} />}
           {tool === "note" && <p>Click on a page where you want a sticky note, then type the comment in the panel.</p>}
@@ -661,8 +700,8 @@ export function PropertiesPanel({
       )}
 
       <p className="mt-6 border-t border-border pt-3 text-xs text-muted">
-        Everything you add sits on top of the page, with text above drawings and images. Existing text can be retyped with the Edit existing text tool. Images that are already in the PDF
-        can&apos;t be edited here.
+        Everything you add sits on top of the page, with text above drawings and images. Existing text can be replaced with the Edit
+        existing text tool. Images that are already in the PDF can&apos;t be edited here.
       </p>
     </aside>
   );

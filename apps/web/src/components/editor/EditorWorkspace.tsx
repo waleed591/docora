@@ -46,7 +46,7 @@ import { RedactionDialog } from "@/components/editor/RedactionDialog";
 import { SignatureDialog } from "@/components/editor/SignatureDialog";
 import { StampDialog } from "@/components/editor/StampDialog";
 import { ThumbnailSidebar } from "@/components/editor/ThumbnailSidebar";
-import { ToolMenu, type MenuItem } from "@/components/editor/ToolMenu";
+import { ToolMenu, EditorIcon, hasEditorIcon, type MenuItem } from "@/components/editor/ToolMenu";
 import { ResultCard } from "@/components/tools/ResultCard";
 import { SingleFileUpload } from "@/components/tools/SingleFileUpload";
 import { UseResultMenu } from "@/components/tools/UseResultMenu";
@@ -89,6 +89,7 @@ import {
   newMarkupObject,
   newNoteObject,
   newRedactObject,
+  newReplaceTextObject,
   newTextObject,
   pagesWithObjects,
   pointCount,
@@ -110,7 +111,6 @@ import { setUnsavedWork } from "@/lib/workfile";
 
 interface EditorState {
   history: History<EditObject[]>;
-  /** Names the kind of edit in progress, so typing in one box or dragging a slider is a single undo step. */
   lastKey: string | null;
 }
 
@@ -160,6 +160,7 @@ function ToolbarButton({
   pressed?: boolean;
   children: React.ReactNode;
 }) {
+  const mapped = hasEditorIcon(label);
   return (
     <button
       type="button"
@@ -169,16 +170,19 @@ function ToolbarButton({
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        "inline-flex min-h-9 min-w-9 flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1 text-[11px] leading-tight text-zinc-300 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-40",
-        pressed && "bg-white/15 text-white",
+        "inline-flex min-h-9 min-w-12 flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1 text-[11px] leading-tight transition-colors",
+        "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900",
+        "dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white",
+        "disabled:pointer-events-none disabled:opacity-40",
+        pressed && "bg-emerald-50 text-emerald-900 ring-1 ring-emerald-900/15 dark:bg-white/15 dark:text-white dark:ring-0"
       )}
     >
-      {children}
+      {mapped ? <EditorIcon label={label} className="h-5 w-5" /> : children}
     </button>
   );
 }
 
-const Divider = () => <span aria-hidden className="mx-1 hidden h-8 w-px bg-white/15 sm:block" />;
+const Divider = () => <span aria-hidden className="mx-1 hidden h-8 w-px bg-border sm:block" />;
 
 export function EditorWorkspace() {
   const [file, setFile] = useState<UploadedFile | null>(null);
@@ -216,7 +220,7 @@ export function EditorWorkspace() {
   const savedScroll = useRef(0);
   const eraseRun = useRef(0);
   const assetsRef = useRef<Record<string, Asset>>({});
-  const uploadedRef = useRef(new Map<string, string>()); // the editor's image id -> the id the server gave it
+  const uploadedRef = useRef(new Map<string, string>());
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
   const zoomByRef = useRef<(direction: 1 | -1) => void>(() => {});
 
@@ -241,20 +245,19 @@ export function EditorWorkspace() {
   const redactTooMany = redaction.pages.length > MAX_REDACT_PAGES || redaction.rects > MAX_REDACT_RECTS;
   const flattenedAnnotations = countAnnotations(exportObjects.filter((object) => redaction.pages.includes(object.page)));
   const savedPages = pagesWithObjects(exportObjects);
-  const unsupportedText = objects.some((object) => object.type === "text" && !isLatinText(object.text));
+  const unsupportedText = objects.some(
+    (object) => (object.type === "text" || object.type === "replaceText") && !isLatinText(object.text),
+  );
   const stamping = hasStamps(stamps);
   const protecting = password !== null;
   const busy = phase.kind === "processing";
   const showResult = phase.kind === "done";
   const hasUnsaved = (objects.length > 0 || stamping || protecting) && !showResult;
 
-  // Lets the Switch tool menu and the tool bar ask before leaving with unsaved edits.
   useEffect(() => {
     setUnsavedWork(hasUnsaved);
     return () => setUnsavedWork(false);
   }, [hasUnsaved]);
-
-  /* ---------- layout and zoom ---------- */
 
   const scale = useMemo(() => {
     if (view.kind === "zoom") return scaleFromZoom(view.zoom);
@@ -293,7 +296,6 @@ export function EditorWorkspace() {
     [],
   );
 
-  // After the page sizes change (a zoom), put the same spot of the document back under the same place on screen.
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
     const element = scrollRef.current;
@@ -304,7 +306,6 @@ export function EditorWorkspace() {
     element.scrollTop = Math.max(0, top);
   }, [layout]);
 
-  // Coming back from the result screen, return to where you were.
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!showResult && element) element.scrollTop = savedScroll.current;
@@ -376,8 +377,6 @@ export function EditorWorkspace() {
     else void element.requestFullscreen().catch(() => {});
   }
 
-  /* ---------- images the editor holds ---------- */
-
   useEffect(() => {
     assetsRef.current = assets;
   });
@@ -439,8 +438,6 @@ export function EditorWorkspace() {
     setSelectedId(null);
     setNotice(null);
   }
-
-  /* ---------- editing ---------- */
 
   const apply = useCallback((change: (list: EditObject[]) => EditObject[], key: string | null = null) => {
     setEditor((state) => {
@@ -534,7 +531,6 @@ export function EditorWorkspace() {
 
   const handleCreateRedaction = useCallback(
     (page: number, rects: Rect4[]) => {
-      // One drag can cover many lines. They are split into several redactions rather than cut off, so none is dropped.
       const groups = chunkRects(rects);
       if (objects.length + groups.length > MAX_OBJECTS) {
         setNotice(`You can add up to ${MAX_OBJECTS} items.`);
@@ -554,7 +550,6 @@ export function EditorWorkspace() {
     [apply, objects],
   );
 
-  /** Turns the matches ticked in the Find and redact dialog into redactions, as one undo step. */
   const handleAddFound = useCallback(
     (found: FoundOnPage[]): string | null => {
       if (found.length === 0) return "Tick at least one match to redact.";
@@ -587,10 +582,10 @@ export function EditorWorkspace() {
     [apply, objects],
   );
 
-  /** Covers a line of existing text with a box the colour of the page, and puts the same words in a text box above it. */
+  /** Marks an existing line for true in-place replacement. */
   const handleEditLine = useCallback(
-    (page: number, line: EditableLine, background: string) => {
-      if (objects.length + 2 > MAX_OBJECTS) {
+    (page: number, line: EditableLine) => {
+      if (objects.length + 1 > MAX_OBJECTS) {
         setNotice(`You can add up to ${MAX_OBJECTS} items.`);
         return;
       }
@@ -598,16 +593,32 @@ export function EditorWorkspace() {
         setNotice("This line uses characters that can't be saved yet, so it can't be retyped here.");
         return;
       }
-      const coverId = newId("cover");
-      const textId = newId("text");
-      const made = makeLineEdit(coverId, textId, page, line, background);
-      apply((list) => [...list, made.cover, made.text]);
-      setSelectedId(textId);
+      // If this line is already marked for replacement, select it instead of duplicating.
+      const existing = objects.find(
+        (obj) =>
+          obj.type === "replaceText" &&
+          obj.page === page &&
+          Math.abs(obj.rect[0] - line.rect[0]) < 2 &&
+          Math.abs(obj.rect[1] - line.rect[1]) < 2 &&
+          Math.abs(obj.rect[2] - line.rect[2]) < 2 &&
+          Math.abs(obj.rect[3] - line.rect[3]) < 2,
+      );
+      if (existing) {
+        setSelectedId(existing.id);
+        setTool("select");
+        setNotice(null);
+        focusTextField();
+        return;
+      }
+      const id = newId("replace");
+      const replacement = makeLineEdit(id, page, line);
+      apply((list) => [...list, replacement]);
+      setSelectedId(id);
       setTool("select");
-      setNotice("The original line is covered, not removed. Its text is still in the file under the cover. Use Redact to remove text for good.");
+      setNotice(null);
       focusTextField();
     },
-    [apply, objects.length],
+    [apply, objects],
   );
 
   const handlePlaceNote = useCallback(
@@ -656,7 +667,6 @@ export function EditorWorkspace() {
     [apply],
   );
 
-  // Marks swept in one go share a key, so a whole sweep is one undo step.
   const handleErase = useCallback(
     (id: string, fresh: boolean) => {
       if (fresh) eraseRun.current += 1;
@@ -723,8 +733,6 @@ export function EditorWorkspace() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [hasUnsaved]);
 
-  /* ---------- the file, saving and starting over ---------- */
-
   function resetEditor() {
     setEditor(INITIAL);
     setSelectedId(null);
@@ -752,7 +760,6 @@ export function EditorWorkspace() {
   const canSave =
     file !== null && (exportObjects.length > 0 || stamping || protecting) && !unsupportedText && !redactTooMany && !busy;
 
-  /** Sends the images that are on pages to the server (once each), then starts the edit. */
   async function startSave(target: UploadedFile): Promise<JobInfo> {
     const snapshot = objects;
     const known = assets;
@@ -778,7 +785,6 @@ export function EditorWorkspace() {
     try {
       return await attempt();
     } catch (error) {
-      // Temporary files expire. If an image sent earlier has gone, send it again once.
       if (error instanceof ApiError && error.code === "file_not_found" && uploadedRef.current.size > 0) {
         uploadedRef.current.clear();
         return attempt();
@@ -796,7 +802,6 @@ export function EditorWorkspace() {
 
   function save() {
     if (!file) return;
-    // Redaction can't be undone in the saved file, so it is confirmed first.
     if (redaction.pages.length > 0) setConfirmOpen(true);
     else runSave();
   }
@@ -823,7 +828,7 @@ export function EditorWorkspace() {
     stamping ? `Added to every page: ${describeStamps(stamps)}.` : null,
     "It passed its integrity check.",
     redaction.pages.length > 0
-      ? `Page${redaction.pages.length === 1 ? "" : "s"} ${describePages(redaction.pages)} ${redaction.pages.length === 1 ? "was" : "were"} rebuilt as ${redaction.pages.length === 1 ? "a picture" : "pictures"}, so the covered text is removed. Look through the file before you share it.`
+      ? `Text inside the marked areas was removed and the areas painted black on page${redaction.pages.length === 1 ? "" : "s"} ${describePages(redaction.pages)}. Look through the file before you share it.`
       : null,
     protecting
       ? "It is protected with your password, which can't be recovered if you forget it. It can't be previewed here, but it downloads normally."
@@ -831,8 +836,6 @@ export function EditorWorkspace() {
   ]
     .filter(Boolean)
     .join(" ");
-
-  /* ---------- the grouped toolbar ---------- */
 
   const choose = (key: Tool, label: string, hint: string, icon: MenuItem["icon"]): MenuItem => ({
     key,
@@ -845,7 +848,7 @@ export function EditorWorkspace() {
 
   const textItems: MenuItem[] = [
     choose("text", "Add text", "Click a page and type", Type),
-    choose("edittext", "Edit existing text", "Cover a line of the PDF's own text and retype it", TextCursorInput),
+    choose("edittext", "Edit existing text", "Replace a line of the PDF's own text in place", TextCursorInput),
   ];
   const drawItems: MenuItem[] = [
     choose("line", "Line", "Hold Shift for straight angles", Minus),
@@ -895,7 +898,6 @@ export function EditorWorkspace() {
 
   return (
     <div className="space-y-3">
-      {/* The upload card stays mounted but hidden once a file is open, so its state is kept. */}
       <div className={doc ? "hidden" : "mx-auto max-w-3xl"}>
         <SingleFileUpload
           key={uploaderKey}
@@ -958,7 +960,7 @@ export function EditorWorkspace() {
               fullscreen ? "h-screen" : "h-[calc(100dvh-11rem)] min-h-[32rem] rounded-2xl shadow-card",
             )}
           >
-            <div role="toolbar" aria-label="Editor tools" className="flex items-start gap-2 border-b border-zinc-800 bg-zinc-900 px-3 py-1.5 text-zinc-200">
+            <div role="toolbar" aria-label="Editor tools" className="flex items-start gap-2 border-b border-border bg-surface px-3 py-1.5 text-foreground">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
                 <ToolbarButton label="Show or hide page thumbnails" pressed={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)}>
                   <PanelLeft className="h-5 w-5" aria-hidden />
@@ -1138,9 +1140,9 @@ export function EditorWorkspace() {
               />
             </div>
 
-            <div role="toolbar" aria-label="View controls" className="flex flex-wrap items-center gap-1 border-t border-zinc-800 bg-zinc-900 px-3 py-1.5 text-zinc-200">
-              <span className="mr-2 hidden text-xs text-zinc-400 md:inline">
-                Tool: <strong className="font-medium text-white">{TOOL_LABELS[tool] ?? "Select and move"}</strong>
+            <div role="toolbar" aria-label="View controls" className="flex flex-wrap items-center gap-1 border-t border-border bg-surface px-3 py-1.5 text-foreground">
+              <span className="mr-2 hidden text-xs text-muted md:inline">
+                Tool: <strong className="font-medium text-foreground">{TOOL_LABELS[tool] ?? "Select and move"}</strong>
               </span>
               <div className="ml-auto flex flex-wrap items-center gap-1">
                 <ToolbarButton label="Zoom out" onClick={() => zoomBy(-1)}>
@@ -1186,7 +1188,7 @@ export function EditorWorkspace() {
                     }}
                     className="h-8 w-12 rounded-md border border-border bg-background text-center text-foreground"
                   />
-                  <span className="text-zinc-400">/ {doc.pageCount}</span>
+                  <span className="text-muted">/ {doc.pageCount}</span>
                 </div>
                 <ToolbarButton label="Next page" onClick={() => goToPage(currentPage + 1)} disabled={currentPage >= doc.pageCount}>
                   <ChevronDown className="h-4 w-4" aria-hidden />

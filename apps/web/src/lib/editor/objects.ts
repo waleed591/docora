@@ -28,6 +28,7 @@ import type {
   Point,
   Rect4,
   RedactObject,
+  ReplaceTextObject,
   ShapeObject,
   TextAlign,
   TextObject,
@@ -66,6 +67,7 @@ export interface ShapeDraft {
 
 export type ObjectPatch =
   | Partial<TextObject>
+  | Partial<ReplaceTextObject>
   | Partial<LineObject>
   | Partial<BoxObject>
   | Partial<FreehandObject>
@@ -99,6 +101,21 @@ export function newTextObject(
     underline: false,
     align: "left" as TextAlign,
     ...overrides,
+  };
+}
+
+export function newReplaceTextObject(
+  id: string,
+  page: number,
+  rect: Rect4,
+  text: string,
+): ReplaceTextObject {
+  return {
+    id,
+    type: "replaceText",
+    page,
+    rect: [rect[0], rect[1], rect[2], rect[3]],
+    text,
   };
 }
 
@@ -159,12 +176,13 @@ export function clampPosition(x: number, y: number, page: PageSize): { x: number
   };
 }
 
-/** The object moved by (dx, dy), kept on its page. Highlights, underlines, strikethroughs and redactions stay where they were made. */
+/** The object moved by (dx, dy), kept on its page. Highlights, underlines, strikethroughs, redactions and text replacements stay where they were made. */
 export function translateObject(object: EditObject, dx: number, dy: number, page: PageSize): EditObject {
   if (object.type === "text") {
     const position = clampPosition(object.x + dx, object.y + dy, page);
     return { ...object, x: position.x, y: position.y };
   }
+  if (object.type === "replaceText") return object;
   if (object.type === "image") return moveImage(object, dx, dy, page);
   if (object.type === "markup" || object.type === "redact") return object;
   if (object.type === "note") {
@@ -227,6 +245,8 @@ function isExportable(object: EditObject): boolean {
   switch (object.type) {
     case "text":
       return normalizeText(object.text).trim() !== "";
+    case "replaceText":
+      return normalizeText(object.text).trim() !== "" && usableRects([object.rect]).length > 0;
     case "line":
     case "arrow":
       return Math.hypot(object.x2 - object.x1, object.y2 - object.y1) >= 0.5;
@@ -265,6 +285,7 @@ export type ExportObject =
       align: TextAlign;
       font?: EditorFont;
     }
+  | { type: "replaceText"; page: number; rect: Rect4; text: string }
   | { type: "line" | "arrow"; page: number; x1: number; y1: number; x2: number; y2: number; color: string; width: number }
   | {
       type: "rect" | "ellipse";
@@ -315,6 +336,13 @@ function toExportObject(object: EditObject, fileIdFor: (assetId: string) => stri
         underline: object.underline,
         align: object.align,
         ...(object.font && object.font !== "helvetica" ? { font: object.font } : {}),
+      };
+    case "replaceText":
+      return {
+        type: "replaceText",
+        page: object.page,
+        rect: [round2(object.rect[0]), round2(object.rect[1]), round2(object.rect[2]), round2(object.rect[3])],
+        text: normalizeText(object.text),
       };
     case "line":
     case "arrow":
@@ -412,7 +440,7 @@ export function countObjects(objects: readonly { type: string }[]): { text: numb
   let text = 0;
   let images = 0;
   for (const object of objects) {
-    if (object.type === "text") text += 1;
+    if (object.type === "text" || object.type === "replaceText") text += 1;
     else if (object.type === "image") images += 1;
   }
   return { text, images, drawings: objects.length - text - images - countAnnotations(objects) - countRedactions(objects) };
