@@ -78,24 +78,27 @@ import {
   MAX_IMAGE_OBJECTS,
   MAX_OBJECTS,
   MAX_TOTAL_POINTS,
+  bringToFront,
   clampPosition,
   countAnnotations,
   countObjects,
   countRedactions,
   describeCounts,
+  duplicateObject,
   exportable,
   makeShape,
   newImageObject,
   newMarkupObject,
   newNoteObject,
   newRedactObject,
-  newReplaceTextObject,
   newTextObject,
   pagesWithObjects,
   pointCount,
   referencedAssetIds,
   removeObject,
+  sendToBack,
   toExport,
+  toggleLockObject,
   translateObject,
   updateObject,
   type DrawStyle,
@@ -147,18 +150,37 @@ function focusTextField() {
   });
 }
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function describePageSize(size: { width: number; height: number }): string {
+  const { width, height } = size;
+  const short = Math.min(width, height);
+  const long = Math.max(width, height);
+  if (Math.abs(short - 595) < 5 && Math.abs(long - 842) < 5) return "A4";
+  if (Math.abs(short - 612) < 5 && Math.abs(long - 792) < 5) return "US Letter";
+  const mm = (pt: number) => Math.round((pt * 25.4) / 72);
+  return `${mm(width)} × ${mm(height)} mm`;
+}
+
 function ToolbarButton({
   label,
+  text,
   onClick,
   disabled,
   pressed,
   children,
 }: {
   label: string;
+  /** Visible label under the gradient icon, when different from the full tooltip. */
+  text?: string;
   onClick: () => void;
   disabled?: boolean;
   pressed?: boolean;
-  children: React.ReactNode;
+  children?: React.ReactNode;
 }) {
   const mapped = hasEditorIcon(label);
   return (
@@ -177,7 +199,49 @@ function ToolbarButton({
         pressed && "bg-emerald-50 text-emerald-900 ring-1 ring-emerald-900/15 dark:bg-white/15 dark:text-white dark:ring-0"
       )}
     >
-      {mapped ? <EditorIcon label={label} className="h-5 w-5" /> : children}
+      {mapped ? (
+        <>
+          <EditorIcon label={label} className="h-5 w-5" />
+          <span>{text ?? ""}</span>
+        </>
+      ) : (
+        children
+      )}
+    </button>
+  );
+}
+
+function IconButton({
+  label,
+  onClick,
+  disabled,
+  pressed,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  pressed?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        "inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors",
+        "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900",
+        "dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white",
+        "disabled:pointer-events-none disabled:opacity-40",
+        pressed &&
+          "bg-emerald-50 text-emerald-900 ring-1 ring-emerald-900/15 dark:bg-white/15 dark:text-white dark:ring-0"
+      )}
+    >
+      {children}
     </button>
   );
 }
@@ -269,6 +333,7 @@ export function EditorWorkspace() {
   const [firstVisible, lastVisible] = visibleRange(layout, scrollTop, box.height, 1200);
   const innerWidth = Math.max(box.width, layout.contentWidth);
   const zoomPercent = Math.round(zoomFromScale(scale) * 100);
+  const currentSize = sizes[currentPage - 1];
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -582,7 +647,6 @@ export function EditorWorkspace() {
     [apply, objects],
   );
 
-  /** Marks an existing line for true in-place replacement. */
   const handleEditLine = useCallback(
     (page: number, line: EditableLine) => {
       if (objects.length + 1 > MAX_OBJECTS) {
@@ -593,7 +657,6 @@ export function EditorWorkspace() {
         setNotice("This line uses characters that can't be saved yet, so it can't be retyped here.");
         return;
       }
-      // If this line is already marked for replacement, select it instead of duplicating.
       const existing = objects.find(
         (obj) =>
           obj.type === "replaceText" &&
@@ -651,7 +714,7 @@ export function EditorWorkspace() {
   const handleNudge = useCallback(
     (id: string, dx: number, dy: number) => {
       const object = objects.find((entry) => entry.id === id);
-      if (!object) return;
+      if (!object || object.locked) return;
       const moved = translateObject(object, dx, dy, sizes[object.page - 1]);
       if (moved === object) return;
       apply((list) => list.map((entry) => (entry.id === id ? moved : entry)), `move:${id}`);
@@ -661,17 +724,69 @@ export function EditorWorkspace() {
 
   const handleDelete = useCallback(
     (id: string) => {
+      const target = objects.find((entry) => entry.id === id);
+      if (target?.locked) {
+        setNotice("This object is locked. Unlock it before deleting.");
+        return;
+      }
       apply((list) => removeObject(list, id));
       setSelectedId(null);
     },
-    [apply],
+    [apply, objects],
   );
 
   const handleErase = useCallback(
     (id: string, fresh: boolean) => {
+      const target = objects.find((entry) => entry.id === id);
+      if (target?.locked) return;
       if (fresh) eraseRun.current += 1;
       apply((list) => removeObject(list, id), `erase:${eraseRun.current}`);
       setSelectedId((current) => (current === id ? null : current));
+    },
+    [apply, objects],
+  );
+
+  const handleDuplicate = useCallback(
+    (id: string) => {
+      const source = objects.find((entry) => entry.id === id);
+      if (!source) return;
+      if (objects.length >= MAX_OBJECTS) {
+        setNotice(`You can add up to ${MAX_OBJECTS} items.`);
+        return;
+      }
+      if (
+        source.type === "image" &&
+        objects.filter((entry) => entry.type === "image").length >= MAX_IMAGE_OBJECTS
+      ) {
+        setNotice(`You can place up to ${MAX_IMAGE_OBJECTS} images and signatures.`);
+        return;
+      }
+      const prefix = source.type === "text" ? "text" : source.type;
+      const copy = duplicateObject(source, newId(prefix), sizes[source.page - 1]);
+      apply((list) => [...list, copy]);
+      setSelectedId(copy.id);
+      setNotice(null);
+    },
+    [apply, objects, sizes],
+  );
+
+  const handleBringToFront = useCallback(
+    (id: string) => {
+      apply((list) => bringToFront(list, id));
+    },
+    [apply],
+  );
+
+  const handleSendToBack = useCallback(
+    (id: string) => {
+      apply((list) => sendToBack(list, id));
+    },
+    [apply],
+  );
+
+  const handleToggleLock = useCallback(
+    (id: string) => {
+      apply((list) => toggleLockObject(list, id));
     },
     [apply],
   );
@@ -702,6 +817,9 @@ export function EditorWorkspace() {
         } else if (key === "y" || (key === "z" && event.shiftKey)) {
           event.preventDefault();
           doRedo();
+        } else if (key === "d" && selectedId) {
+          event.preventDefault();
+          handleDuplicate(selectedId);
         }
         return;
       }
@@ -911,24 +1029,11 @@ export function EditorWorkspace() {
       {file && docState.status === "loading" && (
         <p role="status" className="flex items-center justify-center gap-2 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
-          Opening your PDF…
+          Opening <span className="font-medium text-foreground">{file.name}</span>…
         </p>
       )}
       {file && docState.status === "error" && (
         <p className="text-center text-sm text-muted">This PDF can&apos;t be opened for editing ({docState.message}).</p>
-      )}
-
-      {doc && file && !showResult && (
-        <div className="flex items-center gap-3 rounded-xl border border-border bg-surface px-4 py-2 text-sm">
-          <FileText className="h-4 w-4 shrink-0 text-accent-text" aria-hidden />
-          <span className="min-w-0 truncate font-medium">{file.name}</span>
-          <span className="shrink-0 text-muted">
-            {doc.pageCount} page{doc.pageCount === 1 ? "" : "s"}
-          </span>
-          <button type="button" onClick={changeFile} disabled={busy} className={buttonStyles({ variant: "ghost", size: "sm", className: "ml-auto shrink-0" })}>
-            Change file
-          </button>
-        </div>
       )}
 
       {phase.kind === "done" && (
@@ -960,35 +1065,58 @@ export function EditorWorkspace() {
               fullscreen ? "h-screen" : "h-[calc(100dvh-11rem)] min-h-[32rem] rounded-2xl shadow-card",
             )}
           >
+            {/* ── TOP BAR ────────────────────────────────────────────── */}
             <div role="toolbar" aria-label="Editor tools" className="flex items-start gap-2 border-b border-border bg-surface px-3 py-1.5 text-foreground">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-                <ToolbarButton label="Show or hide page thumbnails" pressed={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)}>
-                  <PanelLeft className="h-5 w-5" aria-hidden />
-                  <span>Pages</span>
-                </ToolbarButton>
+                {/* ── FILE CHIP ── */}
+                {file && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={changeFile}
+                      disabled={busy}
+                      title={`${file.name} — click to change file`}
+                      aria-label={`Change file (currently ${file.name})`}
+                      className={cn(
+                        "flex min-h-9 max-w-[200px] shrink-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors",
+                        "hover:bg-zinc-100 disabled:pointer-events-none disabled:opacity-40 dark:hover:bg-white/10"
+                      )}
+                    >
+                      <FileText className="h-4 w-4 shrink-0 text-accent-text" aria-hidden />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="truncate text-xs font-semibold leading-tight text-foreground">
+                          {file.name}
+                        </span>
+                        <span className="flex items-center gap-1 text-[10px] leading-tight text-muted">
+                          {hasUnsaved && (
+                            <span
+                              aria-hidden
+                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                            />
+                          )}
+                          <span className="truncate tabular-nums">
+                            {hasUnsaved ? "Unsaved · " : ""}
+                            {doc.pageCount} page{doc.pageCount === 1 ? "" : "s"}
+                          </span>
+                        </span>
+                      </span>
+                    </button>
+                    <Divider />
+                  </>
+                )}
+
+                <ToolbarButton label="Show or hide page thumbnails" text="Pages" pressed={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)} />
                 <Divider />
-                <ToolbarButton label="Undo (Ctrl+Z)" onClick={doUndo} disabled={busy || !canUndo(editor.history)}>
-                  <Undo2 className="h-5 w-5" aria-hidden />
-                  <span>Undo</span>
-                </ToolbarButton>
-                <ToolbarButton label="Redo (Ctrl+Y)" onClick={doRedo} disabled={busy || !canRedo(editor.history)}>
-                  <Redo2 className="h-5 w-5" aria-hidden />
-                  <span>Redo</span>
-                </ToolbarButton>
+                <ToolbarButton label="Undo (Ctrl+Z)" text="Undo" onClick={doUndo} disabled={busy || !canUndo(editor.history)} />
+                <ToolbarButton label="Redo (Ctrl+Y)" text="Redo" onClick={doRedo} disabled={busy || !canRedo(editor.history)} />
                 <Divider />
-                <ToolbarButton label="Select and move" pressed={tool === "select"} onClick={() => setTool("select")} disabled={busy}>
-                  <MousePointer2 className="h-5 w-5 text-sky-400" aria-hidden />
-                  <span>Select</span>
-                </ToolbarButton>
+                <ToolbarButton label="Select and move" text="Select" pressed={tool === "select"} onClick={() => setTool("select")} disabled={busy} />
                 <ToolMenu label="Text" icon={Type} items={textItems} disabled={busy} tone="text-sky-400" />
                 <ToolMenu label="Draw" icon={Pencil} items={drawItems} disabled={busy} tone="text-emerald-400" />
                 <ToolMenu label="Mark up" icon={Highlighter} items={markItems} disabled={busy} tone="text-amber-400" />
                 <ToolMenu label="Redact" icon={EyeOff} items={redactItems} disabled={busy} tone="text-rose-400" />
                 <ToolMenu label="Insert" icon={ImagePlus} items={insertItems} disabled={busy} tone="text-violet-400" />
-                <ToolbarButton label="Eraser (removes marks you added)" pressed={tool === "eraser"} onClick={() => setTool("eraser")} disabled={busy}>
-                  <Eraser className="h-5 w-5 text-rose-400" aria-hidden />
-                  <span>Eraser</span>
-                </ToolbarButton>
+                <ToolbarButton label="Eraser (removes marks you added)" text="Eraser" pressed={tool === "eraser"} onClick={() => setTool("eraser")} disabled={busy} />
                 <Divider />
                 <ToolMenu label="Document" icon={Stamp} items={documentItems} disabled={busy} tone="text-fuchsia-400" />
                 <input
@@ -1000,7 +1128,32 @@ export function EditorWorkspace() {
                 />
               </div>
 
-              <div className="shrink-0 self-center">
+              {/* Right side: zoom + save */}
+              <div className="flex shrink-0 items-center gap-1 self-center">
+                <IconButton label="Zoom out" onClick={() => zoomBy(-1)}>
+                  <ZoomOut className="h-4 w-4" aria-hidden />
+                </IconButton>
+                <span className="w-10 text-center text-sm font-medium tabular-nums" aria-live="polite">
+                  {zoomPercent}%
+                </span>
+                <IconButton label="Zoom in" onClick={() => zoomBy(1)}>
+                  <ZoomIn className="h-4 w-4" aria-hidden />
+                </IconButton>
+                <IconButton
+                  label="Fit width"
+                  pressed={view.kind === "fit-width"}
+                  onClick={() => changeView({ kind: "fit-width" })}
+                >
+                  <MoveHorizontal className="h-4 w-4" aria-hidden />
+                </IconButton>
+                <IconButton
+                  label="Fit page"
+                  pressed={view.kind === "fit-page"}
+                  onClick={() => changeView({ kind: "fit-page" })}
+                >
+                  <Maximize2 className="h-4 w-4" aria-hidden />
+                </IconButton>
+                <Divider />
                 <button
                   type="button"
                   onClick={save}
@@ -1110,6 +1263,10 @@ export function EditorWorkspace() {
                         onCommit={handleCommit}
                         onNudge={handleNudge}
                         onDelete={handleDelete}
+                        onDuplicate={handleDuplicate}
+                        onBringToFront={handleBringToFront}
+                        onSendToBack={handleSendToBack}
+                        onToggleLock={handleToggleLock}
                         onErase={handleErase}
                         onEditText={focusTextField}
                       />
@@ -1140,65 +1297,93 @@ export function EditorWorkspace() {
               />
             </div>
 
-            <div role="toolbar" aria-label="View controls" className="flex flex-wrap items-center gap-1 border-t border-border bg-surface px-3 py-1.5 text-foreground">
-              <span className="mr-2 hidden text-xs text-muted md:inline">
-                Tool: <strong className="font-medium text-foreground">{TOOL_LABELS[tool] ?? "Select and move"}</strong>
-              </span>
-              <div className="ml-auto flex flex-wrap items-center gap-1">
-                <ToolbarButton label="Zoom out" onClick={() => zoomBy(-1)}>
-                  <ZoomOut className="h-4 w-4" aria-hidden />
-                </ToolbarButton>
-                <span className="w-12 text-center text-sm tabular-nums" aria-live="polite">
-                  {zoomPercent}%
-                </span>
-                <ToolbarButton label="Zoom in" onClick={() => zoomBy(1)}>
-                  <ZoomIn className="h-4 w-4" aria-hidden />
-                </ToolbarButton>
-                <ToolbarButton label="Fit width" pressed={view.kind === "fit-width"} onClick={() => changeView({ kind: "fit-width" })}>
-                  <MoveHorizontal className="h-4 w-4" aria-hidden />
-                </ToolbarButton>
-                <ToolbarButton label="Fit page" pressed={view.kind === "fit-page"} onClick={() => changeView({ kind: "fit-page" })}>
-                  <Maximize2 className="h-4 w-4" aria-hidden />
-                </ToolbarButton>
-                <Divider />
-                <ToolbarButton label="Previous page" onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1}>
-                  <ChevronUp className="h-4 w-4" aria-hidden />
-                </ToolbarButton>
-                <div className="flex items-center gap-1 text-sm">
-                  <label htmlFor="editor-page" className="sr-only">
-                    Page number
-                  </label>
-                  <input
-                    id="editor-page"
-                    type="text"
-                    inputMode="numeric"
-                    value={pageDraft ?? String(currentPage)}
-                    onFocus={(event) => {
-                      setPageDraft(String(currentPage));
-                      event.currentTarget.select();
-                    }}
-                    onChange={(event) => setPageDraft(event.target.value)}
-                    onBlur={commitPageDraft}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") event.currentTarget.blur();
-                      if (event.key === "Escape") {
-                        setPageDraft(null);
-                        event.currentTarget.blur();
-                      }
-                    }}
-                    className="h-8 w-12 rounded-md border border-border bg-background text-center text-foreground"
-                  />
-                  <span className="text-muted">/ {doc.pageCount}</span>
-                </div>
-                <ToolbarButton label="Next page" onClick={() => goToPage(currentPage + 1)} disabled={currentPage >= doc.pageCount}>
-                  <ChevronDown className="h-4 w-4" aria-hidden />
-                </ToolbarButton>
-                <Divider />
-                <ToolbarButton label={fullscreen ? "Leave full screen" : "Full screen"} onClick={toggleFullscreen}>
-                  {fullscreen ? <Minimize className="h-4 w-4" aria-hidden /> : <Maximize className="h-4 w-4" aria-hidden />}
-                </ToolbarButton>
+            {/* ── STATUS BAR ─────────────────────────────────────────── */}
+            <footer
+              aria-label="Document status"
+              className="flex h-9 shrink-0 items-center gap-3 border-t border-border bg-surface px-3 text-xs text-muted"
+            >
+              <div className="flex items-center gap-0.5">
+                <IconButton label="Previous page" onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1}>
+                  <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+                </IconButton>
+                <label htmlFor="editor-page" className="sr-only">
+                  Page number
+                </label>
+                <input
+                  id="editor-page"
+                  type="text"
+                  inputMode="numeric"
+                  value={pageDraft ?? String(currentPage)}
+                  onFocus={(event) => {
+                    setPageDraft(String(currentPage));
+                    event.currentTarget.select();
+                  }}
+                  onChange={(event) => setPageDraft(event.target.value)}
+                  onBlur={commitPageDraft}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur();
+                    if (event.key === "Escape") {
+                      setPageDraft(null);
+                      event.currentTarget.blur();
+                    }
+                  }}
+                  className="h-6 w-10 rounded border border-border bg-background text-center text-xs tabular-nums text-foreground focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
+                />
+                <span className="tabular-nums">/ {doc.pageCount}</span>
+                <IconButton label="Next page" onClick={() => goToPage(currentPage + 1)} disabled={currentPage >= doc.pageCount}>
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                </IconButton>
               </div>
-            </div>
+
+              <span aria-hidden className="hidden h-4 w-px bg-border sm:block" />
+
+              <span className="hidden truncate sm:inline">
+                {TOOL_LABELS[tool] ?? "Select and move"}
+              </span>
+
+              {hasUnsaved && (
+                <>
+                  <span aria-hidden className="hidden h-4 w-px bg-border md:block" />
+                  <span className="hidden truncate md:inline">
+                    Changes are kept in your browser until you save
+                  </span>
+                </>
+              )}
+
+              <div className="flex-1" />
+
+              {hasUnsaved && (
+                <>
+                  <span className="flex shrink-0 items-center gap-1.5 text-amber-600 dark:text-amber-400">
+                    <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                    Unsaved
+                  </span>
+                  <span aria-hidden className="hidden h-4 w-px bg-border sm:block" />
+                </>
+              )}
+
+              <span className="hidden shrink-0 tabular-nums sm:inline">{zoomPercent}%</span>
+
+              {currentSize && (
+                <>
+                  <span aria-hidden className="hidden h-4 w-px bg-border md:block" />
+                  <span className="hidden shrink-0 tabular-nums md:inline">{describePageSize(currentSize)}</span>
+                </>
+              )}
+
+              {localFile && (
+                <>
+                  <span aria-hidden className="hidden h-4 w-px bg-border md:block" />
+                  <span className="hidden shrink-0 tabular-nums md:inline">{formatFileSize(localFile.size)}</span>
+                </>
+              )}
+
+              <span aria-hidden className="hidden h-4 w-px bg-border sm:block" />
+
+              <IconButton label={fullscreen ? "Leave full screen" : "Full screen"} onClick={toggleFullscreen}>
+                {fullscreen ? <Minimize className="h-3.5 w-3.5" aria-hidden /> : <Maximize className="h-3.5 w-3.5" aria-hidden />}
+              </IconButton>
+            </footer>
 
             {signatureOpen && (
               <SignatureDialog

@@ -40,9 +40,8 @@ export const MAX_IMAGE_OBJECTS = 30;
 export const MAX_IMAGE_FILES = 20;
 export const DEFAULT_COLOR = "#000000";
 
-const MIN_EXPORT_RECT = 1; // points; smaller markup and redaction rectangles are left out of the saved file
+const MIN_EXPORT_RECT = 1;
 
-/** The look given to the next shape you draw. */
 export interface DrawStyle {
   color: string;
   width: number;
@@ -54,7 +53,6 @@ export const DEFAULT_DRAW_STYLE: DrawStyle = { color: "#d11a2a", width: 2, fille
 
 export type DrawKind = "line" | "arrow" | "rect" | "ellipse" | "freehand";
 
-/** A shape while it is being drawn: where the pointer went down and where it is now. */
 export interface ShapeDraft {
   kind: DrawKind;
   page: number;
@@ -116,6 +114,11 @@ export function newReplaceTextObject(
     page,
     rect: [rect[0], rect[1], rect[2], rect[3]],
     text,
+    color: DEFAULT_COLOR,
+    bold: false,
+    italic: false,
+    underline: false,
+    align: "left",
   };
 }
 
@@ -158,7 +161,6 @@ export function newRedactObject(id: string, page: number, rects: readonly Rect4[
 }
 
 export function updateObject(objects: readonly EditObject[], id: string, patch: ObjectPatch): EditObject[] {
-  // A patch only carries fields that belong to the object it is applied to.
   return objects.map((object) => (object.id === id ? ({ ...object, ...patch } as EditObject) : object));
 }
 
@@ -168,7 +170,75 @@ export function removeObject(objects: readonly EditObject[], id: string): EditOb
   return objects.filter((object) => object.id !== id && object.id !== coverId);
 }
 
-/** Keeps a position on its page, with a little left inside so text can't be lost off the edge. */
+export function duplicateObject(object: EditObject, newId: string, page: PageSize): EditObject {
+  const dx = 12;
+  const dy = 12;
+  const shiftRect = (rect: Rect4): Rect4 => [rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy];
+  switch (object.type) {
+    case "text": {
+      const pos = clampPosition(object.x + dx, object.y + dy, page);
+      return { ...object, id: newId, x: pos.x, y: pos.y, locked: false };
+    }
+    case "replaceText":
+      return {
+        ...object,
+        id: newId,
+        dx: (object.dx ?? 0) + dx,
+        dy: (object.dy ?? 0) + dy,
+        locked: false,
+      };
+    case "image": {
+      const moved = moveImage({ ...object, id: newId, locked: false }, dx, dy, page);
+      return moved;
+    }
+    case "note":
+      return {
+        ...object,
+        id: newId,
+        x: Math.min(Math.max(object.x + dx, 0), Math.max(page.width - NOTE_SIZE, 0)),
+        y: Math.min(Math.max(object.y + dy, 0), Math.max(page.height - NOTE_SIZE, 0)),
+        locked: false,
+      };
+    case "line":
+    case "arrow":
+      return { ...object, id: newId, x1: object.x1 + dx, y1: object.y1 + dy, x2: object.x2 + dx, y2: object.y2 + dy, locked: false };
+    case "rect":
+    case "ellipse": {
+      const pos = clampPosition(object.x + dx, object.y + dy, page);
+      return { ...object, id: newId, x: pos.x, y: pos.y, locked: false };
+    }
+    case "freehand":
+      return {
+        ...object,
+        id: newId,
+        points: object.points.map(([x, y]): Point => [x + dx, y + dy]),
+        locked: false,
+      };
+    case "markup":
+      return { ...object, id: newId, rects: object.rects.map(shiftRect), locked: false };
+    case "redact":
+      return { ...object, id: newId, rects: object.rects.map(shiftRect), locked: false };
+  }
+}
+
+export function bringToFront(objects: readonly EditObject[], id: string): EditObject[] {
+  const target = objects.find((object) => object.id === id);
+  if (!target) return [...objects];
+  return [...objects.filter((object) => object.id !== id), target];
+}
+
+export function sendToBack(objects: readonly EditObject[], id: string): EditObject[] {
+  const target = objects.find((object) => object.id === id);
+  if (!target) return [...objects];
+  return [target, ...objects.filter((object) => object.id !== id)];
+}
+
+export function toggleLockObject(objects: readonly EditObject[], id: string): EditObject[] {
+  return objects.map((object) =>
+    object.id === id ? ({ ...object, locked: !object.locked } as EditObject) : object
+  );
+}
+
 export function clampPosition(x: number, y: number, page: PageSize): { x: number; y: number } {
   return {
     x: Math.min(Math.max(x, 0), Math.max(page.width - 2, 0)),
@@ -176,13 +246,22 @@ export function clampPosition(x: number, y: number, page: PageSize): { x: number
   };
 }
 
-/** The object moved by (dx, dy), kept on its page. Highlights, underlines, strikethroughs, redactions and text replacements stay where they were made. */
 export function translateObject(object: EditObject, dx: number, dy: number, page: PageSize): EditObject {
+  if (object.locked) return object;
   if (object.type === "text") {
     const position = clampPosition(object.x + dx, object.y + dy, page);
     return { ...object, x: position.x, y: position.y };
   }
-  if (object.type === "replaceText") return object;
+  if (object.type === "replaceText") {
+    const [x0, y0, x1, y1] = object.rect;
+    const w = x1 - x0;
+    const h = y1 - y0;
+    const totalDx = (object.dx ?? 0) + dx;
+    const totalDy = (object.dy ?? 0) + dy;
+    const newX = Math.min(Math.max(x0 + totalDx, 0), Math.max(page.width - w, 0));
+    const newY = Math.min(Math.max(y0 + totalDy, 0), Math.max(page.height - h, 0));
+    return { ...object, dx: newX - x0, dy: newY - y0 };
+  }
   if (object.type === "image") return moveImage(object, dx, dy, page);
   if (object.type === "markup" || object.type === "redact") return object;
   if (object.type === "note") {
@@ -196,7 +275,6 @@ export function translateObject(object: EditObject, dx: number, dy: number, page
   return translateShape(object, allowed.dx, allowed.dy);
 }
 
-/** True if the draft is big enough to keep. A tiny drag is treated as a stray click. */
 export function isMeaningfulDraft(draft: ShapeDraft): boolean {
   switch (draft.kind) {
     case "line":
@@ -210,7 +288,6 @@ export function isMeaningfulDraft(draft: ShapeDraft): boolean {
   }
 }
 
-/** Turns a draft into a shape with the chosen look. Pass simplify = false while drawing, to keep it cheap. */
 export function makeShape(id: string, draft: ShapeDraft, style: DrawStyle, simplify = true): ShapeObject {
   const base = {
     id,
@@ -229,7 +306,6 @@ export function makeShape(id: string, draft: ShapeDraft, style: DrawStyle, simpl
     }
     case "freehand": {
       const points = simplify ? limitPoints(draft.points, MAX_PATH_POINTS, PATH_TOLERANCE) : draft.points;
-      // A single tap becomes a dot: a stroke of zero length with round ends.
       return { ...base, type: "freehand", points: points.length === 1 ? [points[0], points[0]] : points };
     }
   }
@@ -265,7 +341,6 @@ function isExportable(object: EditObject): boolean {
   }
 }
 
-/** The objects that will be saved: empty text boxes and notes, and degenerate shapes, add nothing. */
 export function exportable(objects: readonly EditObject[]): EditObject[] {
   return objects.filter(isExportable);
 }
@@ -285,7 +360,21 @@ export type ExportObject =
       align: TextAlign;
       font?: EditorFont;
     }
-  | { type: "replaceText"; page: number; rect: Rect4; text: string }
+  | {
+      type: "replaceText";
+      page: number;
+      rect: Rect4;
+      text: string;
+      dx?: number;
+      dy?: number;
+      size?: number;
+      color?: string;
+      font?: EditorFont;
+      bold?: boolean;
+      italic?: boolean;
+      underline?: boolean;
+      align?: TextAlign;
+    }
   | { type: "line" | "arrow"; page: number; x1: number; y1: number; x2: number; y2: number; color: string; width: number }
   | {
       type: "rect" | "ellipse";
@@ -343,6 +432,15 @@ function toExportObject(object: EditObject, fileIdFor: (assetId: string) => stri
         page: object.page,
         rect: [round2(object.rect[0]), round2(object.rect[1]), round2(object.rect[2]), round2(object.rect[3])],
         text: normalizeText(object.text),
+        ...(object.dx ? { dx: round2(object.dx) } : {}),
+        ...(object.dy ? { dy: round2(object.dy) } : {}),
+        ...(object.size !== undefined ? { size: clampSize(object.size) } : {}),
+        ...(object.color ? { color: colorOf(object.color) } : {}),
+        ...(object.font ? { font: object.font } : {}),
+        ...(object.bold ? { bold: true } : {}),
+        ...(object.italic ? { italic: true } : {}),
+        ...(object.underline ? { underline: true } : {}),
+        ...(object.align && object.align !== "left" ? { align: object.align } : {}),
       };
     case "line":
     case "arrow":
@@ -411,7 +509,6 @@ function toExportObject(object: EditObject, fileIdFor: (assetId: string) => stri
   }
 }
 
-/** The request objects. Images name an uploaded file; fileIdFor turns the editor's own asset id into that file's id. */
 export function toExport(
   objects: readonly EditObject[],
   fileIdFor: (assetId: string) => string = (assetId) => assetId,
@@ -425,17 +522,14 @@ export function pagesWithObjects(objects: readonly { page: number }[]): number[]
 
 const ANNOTATION_TYPES = new Set(["markup", "note", "highlight", "underline", "strikeout"]);
 
-/** How many highlights, underlines, strikethroughs and notes there are, in editor objects or in the saved form. */
 export function countAnnotations(objects: readonly { type: string }[]): number {
   return objects.filter((object) => ANNOTATION_TYPES.has(object.type)).length;
 }
 
-/** How many redactions there are, in editor objects or in the saved form. */
 export function countRedactions(objects: readonly { type: string }[]): number {
   return objects.filter((object) => object.type === "redact").length;
 }
 
-/** Text boxes, images and drawings. Annotations and redactions are counted separately. */
 export function countObjects(objects: readonly { type: string }[]): { text: number; drawings: number; images: number } {
   let text = 0;
   let images = 0;
@@ -469,12 +563,10 @@ export function describeCounts(counts: {
   return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
 
-/** How many points the freehand strokes hold in total. */
 export function pointCount(objects: readonly EditObject[]): number {
   return objects.reduce((sum, object) => sum + (object.type === "freehand" ? object.points.length : 0), 0);
 }
 
-/** The editor's ids of the images placed on pages. */
 export function referencedAssetIds(objects: readonly EditObject[]): Set<string> {
   const ids = new Set<string>();
   for (const object of objects) if (object.type === "image") ids.add(object.assetId);

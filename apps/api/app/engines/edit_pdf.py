@@ -114,6 +114,15 @@ class ReplaceTextObject:
     page: int
     rect: tuple[float, float, float, float]
     text: str
+    dx: float = 0.0
+    dy: float = 0.0
+    size: float | None = None
+    color: Color | None = None
+    font: str | None = None
+    bold: bool = False
+    italic: bool = False
+    underline: bool = False
+    align: str = "left"
 
 
 EditObject = Union[
@@ -385,35 +394,23 @@ def apply_edits(input_path: Path, output_path: Path, objects: list[EditObject]) 
 # True text replacement — removes original text, inserts new with matching style
 # ---------------------------------------------------------------------------
 
-def _map_font(span_font: str, flags: int) -> str:
-    """Map a PDF font name + style flags to a base-14 font code for insert_text."""
-    name = (span_font or "").lower().replace(" ", "-")
-    bold = bool(flags & 16) or "bold" in name or "black" in name or "heavy" in name
-    italic = bool(flags & 2) or "italic" in name or "oblique" in name or "slant" in name
+def _map_font(
+    span_font: str,
+    flags: int,
+    explicit_font: str | None = None,
+    bold_override: bool = False,
+    italic_override: bool = False,
+) -> str:
+    """Map original PDF font/style or explicit overrides to a base-14 font."""
+    name = (explicit_font or span_font or "").lower().replace(" ", "-")
+    bold = bold_override or bool(flags & 16) or "bold" in name or "black" in name or "heavy" in name
+    italic = italic_override or bool(flags & 2) or "italic" in name or "oblique" in name or "slant" in name
 
     if "courier" in name or "mono" in name:
-        if bold and italic:
-            return "cobi"
-        if bold:
-            return "cobo"
-        if italic:
-            return "coit"
-        return "cour"
+        return "cobi" if bold and italic else "cobo" if bold else "coit" if italic else "cour"
     if "times" in name or ("serif" in name and "sans" not in name):
-        if bold and italic:
-            return "tibi"
-        if bold:
-            return "tibo"
-        if italic:
-            return "tiit"
-        return "tiro"
-    if bold and italic:
-        return "hebi"
-    if bold:
-        return "hebo"
-    if italic:
-        return "heit"
-    return "helv"
+        return "tibi" if bold and italic else "tibo" if bold else "tiit" if italic else "tiro"
+    return "hebi" if bold and italic else "hebo" if bold else "heit" if italic else "helv"
 
 
 def _int_to_rgb(color: int) -> tuple[float, float, float]:
@@ -423,21 +420,21 @@ def _int_to_rgb(color: int) -> tuple[float, float, float]:
     return (r / 255.0, g / 255.0, b / 255.0)
 
 
-def _find_span(page: fitz.Page, rect: fitz.Rect) -> dict | None:
-    """Return the first text span that intersects `rect`, or None."""
+def _find_spans(page: fitz.Page, rect: fitz.Rect) -> list[dict]:
+    """Find text spans intersecting the selected replacement rectangle."""
     try:
         blocks = page.get_text("dict").get("blocks", [])
     except Exception:
-        return None
+        return []
+    spans: list[dict] = []
     for block in blocks:
         if block.get("type") != 0:
             continue
         for line in block.get("lines", []):
             for span in line.get("spans", []):
-                span_rect = fitz.Rect(span["bbox"])
-                if span_rect.intersects(rect):
-                    return span
-    return None
+                if fitz.Rect(span["bbox"]).intersects(rect):
+                    spans.append(span)
+    return spans
 
 
 def replace_text_spans(
@@ -445,19 +442,12 @@ def replace_text_spans(
     output: Path,
     replacements: list[ReplaceTextObject],
 ) -> list[int]:
-    """Remove the original text inside each replacement's rect and insert the
-    new text at the original span's baseline with matching styling.
-
-    Uses PyMuPDF redaction with no fill (no black bar) to remove the original
-    content, then insert_text to place the replacement. Returns touched pages.
-    """
+    """Redact matching text spans and reinsert replacement text with styling."""
     if not replacements:
         return []
-
     doc = fitz.open(str(source))
-    inserts: list[tuple[int, tuple[float, float], str, str, float, tuple[float, float, float]]] = []
+    inserts: list[tuple[int, tuple[float, float], str, str, float, Color, float, float, fitz.Rect, str, bool]] = []
     pages_touched: set[int] = set()
-
     try:
         for rep in replacements:
             page_number = rep.page
@@ -466,49 +456,63 @@ def replace_text_spans(
                 continue
             page = doc[page_number - 1]
             target = fitz.Rect(*rep.rect)
-
-            span = _find_span(page, target)
-            if span is None:
+            spans = _find_spans(page, target)
+            if not spans:
                 logger.warning(
                     "No text span found under the replacement rect on page %d; skipping",
                     page_number,
                 )
                 continue
 
-            font_code = _map_font(span.get("font", ""), span.get("flags", 0))
-            size = float(span.get("size", 11))
-            color = _int_to_rgb(span.get("color", 0))
-            origin = tuple(span.get("origin", (0.0, 0.0)))
+            first = spans[0]
+            size = rep.size if rep.size is not None else float(first.get("size", 11))
+            color = rep.color if rep.color is not None else _int_to_rgb(first.get("color", 0))
+            font_code = _map_font(
+                first.get("font", ""),
+                first.get("flags", 0),
+                explicit_font=rep.font,
+                bold_override=rep.bold,
+                italic_override=rep.italic,
+            )
+            origin = first.get("origin", (0.0, 0.0))
+            union_rect = fitz.Rect(first["bbox"])
+            for span in spans[1:]:
+                union_rect |= fitz.Rect(span["bbox"])
 
-            inserts.append((page_number, origin, rep.text, font_code, size, color))
-
-            # Remove the original text — no fill means no black bar
-            page.add_redact_annot(fitz.Rect(span["bbox"]), fill=None)
+            inserts.append((
+                page_number, tuple(origin), rep.text, font_code, size, color,
+                rep.dx, rep.dy, union_rect, rep.align, rep.underline,
+            ))
+            # Remove selected original spans without painting a black bar.
+            for span in spans:
+                page.add_redact_annot(fitz.Rect(span["bbox"]), fill=None)
             pages_touched.add(page_number)
 
-        # Apply all redactions to remove original text
         for page_num in pages_touched:
             doc[page_num - 1].apply_redactions()
 
-        # Insert replacements at original baselines
-        for page_num, origin, text, font_code, size, color in inserts:
+        for page_num, origin, text, font_code, size, color, dx, dy, union_rect, align, underline in inserts:
             page = doc[page_num - 1]
             try:
-                page.insert_text(
-                    origin,
-                    text,
-                    fontname=font_code,
-                    fontsize=size,
-                    color=color,
-                )
+                x = float(origin[0]) + dx
+                y = float(origin[1]) + dy
+                if align in ("center", "right"):
+                    text_width = fitz.get_text_length(text, fontname=font_code, fontsize=size)
+                    if align == "center":
+                        x = union_rect.x0 + dx + (union_rect.width - text_width) / 2
+                    else:
+                        x = union_rect.x0 + dx + (union_rect.width - text_width)
+                page.insert_text((x, y), text, fontname=font_code, fontsize=size, color=color)
+                if underline:
+                    text_width = fitz.get_text_length(text, fontname=font_code, fontsize=size)
+                    line_y = y + size * 0.12
+                    page.draw_line((x, line_y), (x + text_width, line_y), color=color, width=max(0.5, size * 0.06))
             except Exception as exc:
                 logger.warning("insert_text failed on page %d: %s", page_num, exc)
 
-        # Full save
         doc.save(str(output), garbage=4, deflate=True, incremental=False)
     finally:
         doc.close()
-
     return sorted(pages_touched)
 
 

@@ -11,6 +11,7 @@ import {
   RotateCw,
   Trash2,
   Underline,
+  Unlock,
   type LucideIcon,
 } from "lucide-react";
 import { AnnotationControls, MarkupToolPanel } from "@/components/editor/AnnotationControls";
@@ -227,6 +228,15 @@ function ReplaceTextControls({
   disabled: boolean;
   onChange: (patch: ObjectPatch, key: string) => void;
 }) {
+  const aligns: Array<{ value: TextAlign; label: string; icon: LucideIcon }> = [
+    { value: "left", label: "Align left", icon: AlignLeft },
+    { value: "center", label: "Align centre", icon: AlignCenter },
+    { value: "right", label: "Align right", icon: AlignRight },
+  ];
+  const dx = selected.dx ?? 0;
+  const dy = selected.dy ?? 0;
+  const moved = dx !== 0 || dy !== 0;
+
   return (
     <>
       <div>
@@ -238,9 +248,10 @@ function ReplaceTextControls({
           value={selected.text}
           rows={4}
           maxLength={MAX_TEXT_LENGTH}
+          spellCheck={false}
           disabled={disabled}
           onChange={(event) => onChange({ text: normalizeText(event.target.value) }, `retext:${selected.id}`)}
-          className="mt-1.5 w-full rounded-lg border border-border bg-background p-3 text-sm disabled:opacity-60"
+          className="mt-1.5 w-full resize-y rounded-lg border border-border bg-background p-3 text-sm disabled:opacity-60"
         />
         {!isLatinText(selected.text) && (
           <p role="alert" className="mt-1.5 text-xs text-red-600 dark:text-red-400">
@@ -249,9 +260,100 @@ function ReplaceTextControls({
           </p>
         )}
       </div>
+
+      <NumberField
+        key={selected.id}
+        id="replacement-size"
+        label="Size (points)"
+        value={selected.size ?? 11}
+        min={MIN_SIZE}
+        max={MAX_SIZE}
+        step={0.5}
+        disabled={disabled}
+        onValid={(size) => onChange({ size }, `size:${selected.id}`)}
+      />
+
+      <ColorControl
+        id="replacement-color"
+        label="Colour"
+        value={selected.color ?? "#000000"}
+        disabled={disabled}
+        onChange={(color) => onChange({ color }, `color:${selected.id}`)}
+      />
+
+      <div>
+        <label htmlFor="replacement-font" className="block text-sm font-medium">
+          Font
+        </label>
+        <select
+          id="replacement-font"
+          value={selected.font ?? "helvetica"}
+          disabled={disabled}
+          onChange={(event) => onChange({ font: event.target.value as EditorFont }, `font:${selected.id}`)}
+          className={`${field} mt-1.5`}
+        >
+          {FONT_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <p className="mt-3 text-sm font-medium">Style</p>
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <Toggle
+            label="Bold"
+            icon={Bold}
+            pressed={Boolean(selected.bold)}
+            disabled={disabled}
+            onClick={() => onChange({ bold: !selected.bold }, `bold:${selected.id}`)}
+          />
+          <Toggle
+            label="Italic"
+            icon={Italic}
+            pressed={Boolean(selected.italic)}
+            disabled={disabled}
+            onClick={() => onChange({ italic: !selected.italic }, `italic:${selected.id}`)}
+          />
+          <Toggle
+            label="Underline"
+            icon={Underline}
+            pressed={Boolean(selected.underline)}
+            disabled={disabled}
+            onClick={() => onChange({ underline: !selected.underline }, `underline:${selected.id}`)}
+          />
+          <span aria-hidden className="mx-1 h-6 w-px bg-border" />
+          {aligns.map((align) => (
+            <Toggle
+              key={align.value}
+              label={align.label}
+              icon={align.icon}
+              pressed={(selected.align ?? "left") === align.value}
+              disabled={disabled}
+              onClick={() => onChange({ align: align.value }, `align:${selected.id}`)}
+            />
+          ))}
+        </div>
+      </div>
+
+      {moved && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-2 px-3 py-2 text-xs">
+          <span className="text-muted">
+            Moved by ({Math.round(dx)}, {Math.round(dy)}) pt
+          </span>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onChange({ dx: 0, dy: 0 }, null)}
+            className="font-medium text-accent-text underline-offset-2 hover:underline disabled:opacity-50"
+          >
+            Reset position
+          </button>
+        </div>
+      )}
+
       <p className="rounded-lg border border-border bg-surface-2 p-3 text-xs text-muted">
-        When you save, the original line under this box is removed and replaced with this text. The original font, size
-        and colour are kept automatically.
+        When you save, the original line under this box is removed and replaced with this text using the font, size,
+        colour and style chosen above. Drag the box on the page to move the replacement.
       </p>
     </>
   );
@@ -282,9 +384,10 @@ function TextControls({
           value={selected.text}
           rows={4}
           maxLength={MAX_TEXT_LENGTH}
+          spellCheck={false}
           disabled={disabled}
           onChange={(event) => onChange({ text: normalizeText(event.target.value) }, `text:${selected.id}`)}
-          className="mt-1.5 w-full rounded-lg border border-border bg-background p-3 text-sm disabled:opacity-60"
+          className="mt-1.5 w-full resize-y rounded-lg border border-border bg-background p-3 text-sm disabled:opacity-60"
         />
         {!isLatinText(selected.text) && (
           <p role="alert" className="mt-1.5 text-xs text-red-600 dark:text-red-400">
@@ -627,23 +730,46 @@ export function PropertiesPanel({
 
       {selected ? (
         <div className="mt-3 space-y-4">
+          {selected.locked && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
+              <div className="flex-1">
+                <p className="font-medium">This object is locked</p>
+                <p className="mt-0.5 opacity-90">Unlock it to move, edit or delete it.</p>
+              </div>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onChange({ locked: false }, null)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-500/20 px-2 py-1 text-xs font-medium hover:bg-amber-500/30 disabled:opacity-50"
+              >
+                <Unlock className="h-3 w-3" aria-hidden />
+                Unlock
+              </button>
+            </div>
+          )}
+
           {selected.type === "text" ? (
-            <TextControls selected={selected} disabled={disabled} onChange={onChange} />
+            <TextControls selected={selected} disabled={disabled || Boolean(selected.locked)} onChange={onChange} />
           ) : selected.type === "replaceText" ? (
-            <ReplaceTextControls selected={selected} disabled={disabled} onChange={onChange} />
+            <ReplaceTextControls selected={selected} disabled={disabled || Boolean(selected.locked)} onChange={onChange} />
           ) : selected.type === "redact" ? (
             <RedactionControls />
           ) : selected.type === "markup" || selected.type === "note" ? (
-            <AnnotationControls selected={selected} disabled={disabled} onChange={onChange} />
+            <AnnotationControls selected={selected} disabled={disabled || Boolean(selected.locked)} onChange={onChange} />
           ) : selected.type === "image" ? (
-            <ImageControls key={selected.id} selected={selected} disabled={disabled} onReplace={onReplace} />
+            <ImageControls key={selected.id} selected={selected} disabled={disabled || Boolean(selected.locked)} onReplace={onReplace} />
           ) : (
-            <ShapeControls selected={selected} drawStyle={drawStyle} disabled={disabled} onChange={onChange} />
+            <ShapeControls selected={selected} drawStyle={drawStyle} disabled={disabled || Boolean(selected.locked)} onChange={onChange} />
           )}
 
           <p className="text-xs text-muted">Page {selected.page}</p>
 
-          <button type="button" onClick={onDelete} disabled={disabled} className={buttonStyles({ variant: "secondary", size: "sm" })}>
+          <button
+            type="button"
+            onClick={onDelete}
+            disabled={disabled || Boolean(selected.locked)}
+            className={buttonStyles({ variant: "secondary", size: "sm" })}
+          >
             <Trash2 className="h-4 w-4" aria-hidden />
             Delete
           </button>

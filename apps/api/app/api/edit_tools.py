@@ -159,18 +159,21 @@ class RedactIn(BaseModel):
 
 
 class ReplaceTextIn(BaseModel):
-    """Replace the existing text inside `rect` with `text`.
-
-    The original text inside the rect is physically removed (via PyMuPDF
-    redaction, no black bar), and `text` is inserted at the original span's
-    baseline using its font, size, and colour. Fonts that can't be embedded
-    are substituted with the closest base-14 PDF font (Helvetica/Times/Courier).
-    """
+    """Replace text within a rectangle, optionally overriding its styling."""
 
     type: Literal["replaceText"]
     page: PageNo
     rect: tuple[Coord, Coord, Coord, Coord]
     text: str = Field(max_length=5000)
+    dx: float = Field(default=0.0, ge=-10000, le=10000)
+    dy: float = Field(default=0.0, ge=-10000, le=10000)
+    size: float | None = Field(default=None, ge=4, le=200)
+    color: Colour | None = None
+    font: Literal["helvetica", "times", "courier"] | None = None
+    bold: bool = False
+    italic: bool = False
+    underline: bool = False
+    align: Literal["left", "center", "right"] = "left"
 
     @field_validator("rect")
     @classmethod
@@ -273,7 +276,20 @@ def edit_pdf_route(
                 continue  # an empty replacement deletes nothing — use redaction instead
             check_text(text)
             replace_texts.append(
-                ReplaceTextObject(page=item.page, rect=tuple(item.rect), text=text)
+                ReplaceTextObject(
+                    page=item.page,
+                    rect=tuple(item.rect),
+                    text=text,
+                    dx=item.dx,
+                    dy=item.dy,
+                    size=item.size,
+                    color=hex_to_rgb(item.color) if item.color else None,
+                    font=item.font,
+                    bold=item.bold,
+                    italic=item.italic,
+                    underline=item.underline,
+                    align=item.align,
+                )
             )
         elif isinstance(item, TextIn):
             text = normalize_text(item.text)

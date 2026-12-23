@@ -1,6 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  Copy,
+  Lock,
+  Trash2,
+  Unlock,
+} from "lucide-react";
 import { AnnotationHits, AnnotationVisuals, type AnnotationHandlers } from "@/components/editor/AnnotationGraphics";
 import { RedactionHits, RedactionVisuals, type RedactionHandlers } from "@/components/editor/RedactionGraphics";
 import {
@@ -14,7 +22,16 @@ import {
 import type { Asset } from "@/lib/editor/assets";
 import { measureBaselineShift } from "@/lib/editor/baseline";
 import { angleFromPointer, resizeImage, type ImageHandle } from "@/lib/editor/images";
-import { MAX_MARKUP_RECTS, isMarkupTool, isMeaningfulRect, normalizeRect, snapRects, type TextBox } from "@/lib/editor/markup";
+import {
+  MAX_MARKUP_RECTS,
+  NOTE_SIZE,
+  isMarkupTool,
+  isMeaningfulRect,
+  normalizeRect,
+  rectsBounds,
+  snapRects,
+  type TextBox,
+} from "@/lib/editor/markup";
 import { isAnnotation, isMeaningfulDraft, makeShape, translateObject, type DrawStyle, type ShapeDraft } from "@/lib/editor/objects";
 import { clampPoint, constrainEnd, moveHandle, type HandleId } from "@/lib/editor/shapes";
 import { underlineBars } from "@/lib/editor/text-layout";
@@ -108,6 +125,58 @@ function describeObject(object: DrawnObject, page: number, assets: Readonly<Reco
   }
 }
 
+function boundsOfObject(object: EditObject): Rect4 {
+  switch (object.type) {
+    case "text": {
+      const lines = object.text.split("\n");
+      const width = Math.max(1, ...lines.map((line) => measureLine(line, object.size, object.bold, object.italic, object.font)));
+      const height = Math.max(1, lines.length) * object.size * LINE_HEIGHT;
+      return [object.x, object.y, object.x + width, object.y + height];
+    }
+    case "replaceText": {
+      const [x0, y0, x1, y1] = object.rect;
+      const dx = object.dx ?? 0;
+      const dy = object.dy ?? 0;
+      return [x0 + dx, y0 + dy, x1 + dx, y1 + dy];
+    }
+    case "line":
+    case "arrow": {
+      const pad = object.width / 2;
+      return [
+        Math.min(object.x1, object.x2) - pad,
+        Math.min(object.y1, object.y2) - pad,
+        Math.max(object.x1, object.x2) + pad,
+        Math.max(object.y1, object.y2) + pad,
+      ];
+    }
+    case "rect":
+    case "ellipse":
+      return [object.x, object.y, object.x + object.w, object.y + object.h];
+    case "freehand": {
+      const xs = object.points.map((p) => p[0]);
+      const ys = object.points.map((p) => p[1]);
+      const pad = object.width / 2;
+      return [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) + pad, Math.max(...ys) + pad];
+    }
+    case "image": {
+      const cx = object.x + object.w / 2;
+      const cy = object.y + object.h / 2;
+      const rad = (object.rotation * Math.PI) / 180;
+      const cos = Math.abs(Math.cos(rad));
+      const sin = Math.abs(Math.sin(rad));
+      const hw = (object.w * cos + object.h * sin) / 2;
+      const hh = (object.w * sin + object.h * cos) / 2;
+      return [cx - hw, cy - hh, cx + hw, cy + hh];
+    }
+    case "markup":
+      return rectsBounds(object.rects);
+    case "note":
+      return [object.x, object.y, object.x + NOTE_SIZE, object.y + NOTE_SIZE];
+    case "redact":
+      return rectsBounds(object.rects);
+  }
+}
+
 interface Props {
   doc: PreviewDocument;
   pageNumber: number;
@@ -132,6 +201,10 @@ interface Props {
   onCommit: (object: EditObject) => void;
   onNudge: (id: string, dx: number, dy: number) => void;
   onDelete: (id: string) => void;
+  onDuplicate: (id: string) => void;
+  onBringToFront: (id: string) => void;
+  onSendToBack: (id: string) => void;
+  onToggleLock: (id: string) => void;
   onErase: (id: string, fresh: boolean) => void;
   onEditText: () => void;
 }
@@ -160,6 +233,10 @@ export function PageView({
   onCommit,
   onNudge,
   onDelete,
+  onDuplicate,
+  onBringToFront,
+  onSendToBack,
+  onToggleLock,
   onErase,
   onEditText,
 }: Props) {
@@ -203,6 +280,8 @@ export function PageView({
   const selectedObject = drawn.find((object) => object.id === selectedId) ?? null;
   const selectedShape: ShapeObject | null = selectedObject && selectedObject.type !== "image" ? selectedObject : null;
   const selectedImage: ImageObject | null = selectedObject && selectedObject.type === "image" ? selectedObject : null;
+  const selectedAny = objects.find((object) => object.id === selectedId) ?? null;
+  const selectedBounds = selectedAny ? boundsOfObject(selectedAny) : null;
   const draftObject = useMemo(() => (draft ? makeShape("draft", draft, drawStyle, false) : null), [draft, drawStyle]);
 
   useEffect(() => {
@@ -310,13 +389,18 @@ export function PageView({
     event.stopPropagation();
     event.preventDefault();
     if (tool === "eraser") {
+      if (object.locked) {
+        onSelect(object.id);
+        return;
+      }
       sweepRef.current = true;
       onErase(object.id, true);
       return;
     }
     event.currentTarget.focus();
     onSelect(object.id);
-    if (object.type === "markup" || object.type === "redact" || object.type === "replaceText") return;
+    if (object.locked) return;
+    if (object.type === "markup" || object.type === "redact") return;
     moveRef.current = { object, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, moved: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -344,11 +428,16 @@ export function PageView({
   }
 
   function sweepOver(event: React.PointerEvent<HTMLElement | SVGElement>, object: EditObject) {
+    if (object.locked) return;
     if (tool === "eraser" && sweepRef.current && event.buttons === 1) onErase(object.id, false);
   }
 
   function handleObjectKeyDown(event: React.KeyboardEvent<Element>, object: EditObject) {
     if (disabled) return;
+    if (object.locked) {
+      if (event.key === "Escape") onSelect(null);
+      return;
+    }
     const step = event.shiftKey ? 10 : 1;
     switch (event.key) {
       case "ArrowLeft":
@@ -385,7 +474,7 @@ export function PageView({
   }
 
   function startHandle(event: React.PointerEvent<SVGElement>, handle: HandleId) {
-    if (disabled || event.button !== 0 || !selectedShape) return;
+    if (disabled || event.button !== 0 || !selectedShape || selectedShape.locked) return;
     event.stopPropagation();
     event.preventDefault();
     handleRef.current = { object: selectedShape, handle, pointerId: event.pointerId };
@@ -418,7 +507,7 @@ export function PageView({
   }
 
   function startImageHandle(event: React.PointerEvent<SVGElement>, handle: ImageHandle) {
-    if (disabled || event.button !== 0 || !selectedImage) return;
+    if (disabled || event.button !== 0 || !selectedImage || selectedImage.locked) return;
     event.stopPropagation();
     event.preventDefault();
     imageHandleRef.current = { object: selectedImage, handle, pointerId: event.pointerId };
@@ -689,10 +778,10 @@ export function PageView({
               onPointerEnter={(event) => sweepOver(event, object)}
               onKeyDown={(event) => handleObjectKeyDown(event, object)}
               onFocus={() => onSelect(object.id)}
-              onDoubleClick={onEditText}
+              onDoubleClick={() => onEditText()}
               className={cn(
                 "absolute select-none",
-                !textInteractive ? "cursor-default" : tool === "eraser" ? "cursor-pointer" : "cursor-move",
+                !textInteractive ? "cursor-default" : object.locked ? "cursor-pointer" : tool === "eraser" ? "cursor-pointer" : "cursor-move",
                 selected ? "outline outline-2 outline-offset-2 outline-blue-500" : "hover:outline hover:outline-1 hover:outline-offset-2 hover:outline-blue-400/60",
               )}
               style={{
@@ -733,63 +822,98 @@ export function PageView({
         })}
       </div>
 
-      {/* Replacement text previews: original text will be removed on save */}
+      {/* Replacement text previews */}
       <div className="absolute inset-0 overflow-hidden" style={{ pointerEvents: "none" }}>
         {replaceTexts.map((object) => {
           const selected = object.id === selectedId;
           const interactive = !disabled && (tool === "select" || tool === "eraser");
           const [x0, y0, x1, y1] = object.rect;
+          const dx = object.dx ?? 0;
+          const dy = object.dy ?? 0;
+          const moved = dx !== 0 || dy !== 0;
           const height = (y1 - y0) * scale;
-          const background = sampleBackground(object.rect);
+          const origBg = sampleBackground(object.rect);
+          const destRect: Rect4 = [x0 + dx, y0 + dy, x1 + dx, y1 + dy];
+          const destBg = moved ? sampleBackground(destRect) : origBg;
+          const fontSize = (object.size ?? Math.max(6, (y1 - y0) * 0.8)) * scale;
+
           return (
-            <div
-              key={object.id}
-              data-object-id={object.id}
-              role="button"
-              tabIndex={interactive ? 0 : -1}
-              aria-label={`Replacement text on page ${pageNumber}: ${object.text.slice(0, 40)}`}
-              aria-pressed={selected}
-              onPointerDown={(event) => {
-                if (!interactive || event.button !== 0) return;
-                event.stopPropagation();
-                event.preventDefault();
-                if (tool === "eraser") onErase(object.id, true);
-                else onSelect(object.id);
-              }}
-              onKeyDown={(event) => handleObjectKeyDown(event, object)}
-              onFocus={() => interactive && onSelect(object.id)}
-              onDoubleClick={() => {
-                onSelect(object.id);
-                onEditText();
-              }}
-              className={cn(
-                "absolute rounded-sm text-black",
-                selected
-                  ? "outline outline-2 outline-blue-500"
-                  : "outline outline-1 outline-dashed outline-blue-400/70",
-                interactive ? (tool === "eraser" ? "cursor-pointer" : "cursor-text") : "pointer-events-none",
+            <div key={object.id}>
+              {moved && (
+                <div
+                  aria-hidden
+                  className="absolute rounded-sm"
+                  style={{
+                    left: x0 * scale,
+                    top: y0 * scale,
+                    width: (x1 - x0) * scale,
+                    height: Math.max(height, 6),
+                    backgroundColor: origBg,
+                    pointerEvents: "none",
+                  }}
+                />
               )}
-              style={{
-                left: x0 * scale,
-                top: y0 * scale,
-                width: (x1 - x0) * scale,
-                height: Math.max(height, 6),
-                backgroundColor: background,
-                fontSize: Math.max(6, height * 0.8),
-                lineHeight: 1.1,
-                whiteSpace: "pre",
-                overflow: "visible",
-                pointerEvents: interactive ? "auto" : "none",
-                fontFamily: "Helvetica, Arial, sans-serif",
-              }}
-            >
-              {object.text === "" ? <span className="opacity-40">(empty)</span> : object.text}
+              <div
+                data-object-id={object.id}
+                role="button"
+                tabIndex={interactive ? 0 : -1}
+                aria-label={`Replacement text on page ${pageNumber}: ${object.text.slice(0, 40)}`}
+                aria-pressed={selected}
+                onPointerDown={(event) => {
+                  if (!interactive || event.button !== 0) return;
+                  startMove(event, object);
+                }}
+                onPointerMove={continueMove}
+                onPointerUp={(event) => endMove(event, true)}
+                onPointerCancel={(event) => endMove(event, false)}
+                onKeyDown={(event) => handleObjectKeyDown(event, object)}
+                onFocus={() => interactive && onSelect(object.id)}
+                onDoubleClick={() => {
+                  if (object.locked) return;
+                  onSelect(object.id);
+                  onEditText();
+                }}
+                className={cn(
+                  "absolute rounded-sm",
+                  selected
+                    ? "outline outline-2 outline-blue-500"
+                    : "outline outline-1 outline-dashed outline-blue-400/70",
+                  interactive
+                    ? object.locked
+                      ? "cursor-pointer"
+                      : tool === "eraser"
+                        ? "cursor-pointer"
+                        : "cursor-move"
+                    : "pointer-events-none",
+                )}
+                style={{
+                  left: x0 * scale + dx * scale,
+                  top: y0 * scale + dy * scale,
+                  width: (x1 - x0) * scale,
+                  minHeight: Math.max(height, 6),
+                  backgroundColor: destBg,
+                  color: object.color ?? "#000000",
+                  fontSize,
+                  fontWeight: object.bold ? 700 : 400,
+                  fontStyle: object.italic ? "italic" : "normal",
+                  textDecoration: object.underline ? "underline" : "none",
+                  textAlign: object.align ?? "left",
+                  fontFamily: fontStack(object.font),
+                  lineHeight: 1.15,
+                  whiteSpace: "pre-wrap",
+                  overflowWrap: "break-word",
+                  overflow: "visible",
+                  pointerEvents: interactive ? "auto" : "none",
+                  touchAction: "none",
+                }}
+              >
+                {object.text === "" ? <span className="opacity-40">(empty)</span> : object.text}
+              </div>
             </div>
           );
         })}
       </div>
 
-      {/* Annotations are drawn above everything else, as they are in the saved PDF. */}
       <AnnotationVisuals
         objects={annotations}
         size={size}
@@ -864,7 +988,7 @@ export function PageView({
             <SelectionOverlay
               object={selectedShape}
               scale={scale}
-              interactive={!disabled}
+              interactive={!disabled && !selectedShape.locked}
               handlers={{ down: startHandle, move: continueHandle, up: endHandle }}
             />
           )}
@@ -872,12 +996,87 @@ export function PageView({
             <ImageSelectionOverlay
               object={selectedImage}
               scale={scale}
-              interactive={!disabled}
+              interactive={!disabled && !selectedImage.locked}
               handlers={{ down: startImageHandle, move: continueImageHandle, up: endImageHandle }}
             />
           )}
         </svg>
       )}
+
+      {selectedAny && selectedBounds && tool === "select" && !disabled && (() => {
+        const [bx0, by0, bx1, by1] = selectedBounds;
+        const centerX = ((bx0 + bx1) / 2) * scale;
+        const topPx = by0 * scale;
+        const placeBelow = topPx < 52;
+        const yPx = placeBelow ? by1 * scale + 8 : topPx - 10;
+        const locked = Boolean(selectedAny.locked);
+        return (
+          <div
+            role="toolbar"
+            aria-label="Selection actions"
+            onPointerDown={(event) => event.stopPropagation()}
+            className="absolute z-30 flex items-center gap-0.5 rounded-lg bg-zinc-900/95 px-1.5 py-1 text-white shadow-lg ring-1 ring-white/15 backdrop-blur"
+            style={{
+              left: centerX,
+              top: yPx,
+              transform: placeBelow ? "translate(-50%, 0)" : "translate(-50%, -100%)",
+            }}
+          >
+            <button
+              type="button"
+              title="Duplicate"
+              aria-label="Duplicate"
+              onClick={() => onDuplicate(selectedAny.id)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/15 hover:text-white"
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden />
+            </button>
+            <button
+              type="button"
+              title="Bring to front"
+              aria-label="Bring to front"
+              onClick={() => onBringToFront(selectedAny.id)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/15 hover:text-white"
+            >
+              <ArrowUpToLine className="h-3.5 w-3.5" aria-hidden />
+            </button>
+            <button
+              type="button"
+              title="Send to back"
+              aria-label="Send to back"
+              onClick={() => onSendToBack(selectedAny.id)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/15 hover:text-white"
+            >
+              <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden />
+            </button>
+            <span aria-hidden className="mx-0.5 h-4 w-px bg-white/15" />
+            <button
+              type="button"
+              title={locked ? "Unlock" : "Lock"}
+              aria-label={locked ? "Unlock" : "Lock"}
+              aria-pressed={locked}
+              onClick={() => onToggleLock(selectedAny.id)}
+              className={cn(
+                "inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-white/15 hover:text-white",
+                locked ? "bg-amber-500/25 text-amber-300" : "text-zinc-200",
+              )}
+            >
+              {locked ? <Unlock className="h-3.5 w-3.5" aria-hidden /> : <Lock className="h-3.5 w-3.5" aria-hidden />}
+            </button>
+            <span aria-hidden className="mx-0.5 h-4 w-px bg-white/15" />
+            <button
+              type="button"
+              title={locked ? "Unlock before deleting" : "Delete"}
+              aria-label="Delete"
+              disabled={locked}
+              onClick={() => onDelete(selectedAny.id)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-rose-300 transition-colors hover:bg-rose-500/25 hover:text-rose-200 disabled:pointer-events-none disabled:opacity-40"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          </div>
+        );
+      })()}
     </div>
   );
 }

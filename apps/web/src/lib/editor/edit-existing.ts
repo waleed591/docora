@@ -3,7 +3,6 @@ import { buildLines, type TextItem } from "@/lib/editor/search-redact";
 import { clampSize } from "@/lib/editor/text-rules";
 import type { Rect4, ReplaceTextObject } from "@/lib/editor/types";
 
-/** A line of text that is already in the PDF, in points from the top-left of the page as displayed. */
 export interface EditableLine {
   text: string;
   rect: Rect4;
@@ -31,13 +30,6 @@ export function toEditableLines(items: readonly TextItem[]): EditableLine[] {
   });
 }
 
-/**
- * A replacement for a line of existing text.
- *
- * When saved, the original text inside `line.rect` is physically removed and
- * the new words are inserted at the same position using the original line's
- * font, size and colour. No cover box is needed.
- */
 export function makeLineEdit(
   id: string,
   page: number,
@@ -49,5 +41,12 @@ export function makeLineEdit(
     page,
     rect: [line.rect[0], line.rect[1], line.rect[2], line.rect[3]],
     text: line.text,
+    size: line.size,
+    color: "#000000",
+    font: line.font,
+    bold: false,
+    italic: false,
+    underline: false,
+    align: "left",
   };
 }
