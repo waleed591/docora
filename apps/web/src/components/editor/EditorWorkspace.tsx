@@ -37,6 +37,7 @@ import {
   Undo2,
   ZoomIn,
   ZoomOut,
+  type LucideIcon,
 } from "lucide-react";
 import { FindRedactDialog, type FoundOnPage } from "@/components/editor/FindRedactDialog";
 import { PageView } from "@/components/editor/PageView";
@@ -78,7 +79,6 @@ import {
   MAX_IMAGE_OBJECTS,
   MAX_OBJECTS,
   MAX_TOTAL_POINTS,
-  bringToFront,
   clampPosition,
   countAnnotations,
   countObjects,
@@ -96,9 +96,7 @@ import {
   pointCount,
   referencedAssetIds,
   removeObject,
-  sendToBack,
   toExport,
-  toggleLockObject,
   translateObject,
   updateObject,
   type DrawStyle,
@@ -118,6 +116,18 @@ interface EditorState {
 }
 
 type ViewMode = { kind: "fit-width" } | { kind: "fit-page" } | { kind: "zoom"; zoom: number };
+
+type WorkspaceMode = "edit" | "pages" | "annotate" | "sign" | "watermark" | "redact" | "protect";
+
+const MODES: Array<{ id: WorkspaceMode; label: string; icon: LucideIcon }> = [
+  { id: "edit", label: "Edit", icon: Pencil },
+  { id: "pages", label: "Pages", icon: PanelLeft },
+  { id: "annotate", label: "Annotate", icon: Highlighter },
+  { id: "sign", label: "Sign", icon: FileSignature },
+  { id: "watermark", label: "Watermark", icon: Stamp },
+  { id: "redact", label: "Redact", icon: EyeOff },
+  { id: "protect", label: "Protect", icon: Lock },
+];
 
 const INITIAL: EditorState = { history: createHistory<EditObject[]>([]), lastKey: null };
 
@@ -142,11 +152,17 @@ const TOOL_LABELS: Partial<Record<Tool, string>> = {
 let counter = 0;
 const newId = (prefix: string) => `${prefix}-${(counter += 1)}`;
 
-function focusTextField() {
+function focusTextField(selectAll = false) {
   requestAnimationFrame(() => {
     const element = document.getElementById("editor-text-input") as HTMLTextAreaElement | null;
-    element?.focus();
-    element?.select();
+    if (!element) return;
+    element.focus();
+    if (selectAll) {
+      element.select();
+    } else {
+      const len = element.value.length;
+      element.setSelectionRange(len, len);
+    }
   });
 }
 
@@ -175,7 +191,6 @@ function ToolbarButton({
   children,
 }: {
   label: string;
-  /** Visible label under the gradient icon, when different from the full tooltip. */
   text?: string;
   onClick: () => void;
   disabled?: boolean;
@@ -253,8 +268,9 @@ export function EditorWorkspace() {
   const [localFile, setLocalFile] = useState<File | null>(null);
   const [uploaderKey, setUploaderKey] = useState(0);
   const [editor, setEditor] = useState<EditorState>(INITIAL);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [tool, setTool] = useState<Tool>("select");
+  const [mode, setMode] = useState<WorkspaceMode>("edit");
   const [drawStyle, setDrawStyle] = useState<DrawStyle>(DEFAULT_DRAW_STYLE);
   const [markColors, setMarkColors] = useState<Record<MarkupKind, string>>(MARK_COLORS);
   const [redactSnap, setRedactSnap] = useState(true);
@@ -264,7 +280,7 @@ export function EditorWorkspace() {
   const [stampOpen, setStampOpen] = useState(false);
   const [password, setPassword] = useState<string | null>(null);
   const [protectOpen, setProtectOpen] = useState(false);
-  const [preview, setPreview] = useState<EditObject | null>(null);
+  const [preview, setPreview] = useState<Record<string, EditObject> | null>(null);
   const [assets, setAssets] = useState<Record<string, Asset>>({});
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [signatureOpen, setSignatureOpen] = useState(false);
@@ -296,10 +312,11 @@ export function EditorWorkspace() {
 
   const objects = editor.history.present;
   const shownObjects = useMemo(
-    () => (preview ? objects.map((object) => (object.id === preview.id ? preview : object)) : objects),
+    () => (preview ? objects.map((object) => preview[object.id] ?? object) : objects),
     [objects, preview],
   );
-  const selected = objects.find((object) => object.id === selectedId) ?? null;
+  const selectedId = selectedIds.length === 1 ? selectedIds[0] : null;
+  const selected = selectedId ? objects.find((object) => object.id === selectedId) ?? null : null;
   const pending = pendingId ? assets[pendingId] : undefined;
   const exportObjects = useMemo(() => toExport(objects), [objects]);
   const counts = countObjects(exportObjects);
@@ -465,7 +482,7 @@ export function EditorWorkspace() {
     setAssets((previous) => ({ ...previous, [asset.id]: asset }));
     setPendingId(asset.id);
     setTool("place");
-    setSelectedId(null);
+    setSelectedIds([]);
     setNotice(null);
   }
 
@@ -500,7 +517,7 @@ export function EditorWorkspace() {
     setSignatureOpen(false);
     setPendingId(asset.id);
     setTool("place");
-    setSelectedId(null);
+    setSelectedIds([]);
     setNotice(null);
   }
 
@@ -512,6 +529,18 @@ export function EditorWorkspace() {
     });
   }, []);
 
+  const handleSelect = useCallback((id: string | null) => {
+    setSelectedIds(id ? [id] : []);
+  }, []);
+
+  const handleSelectMany = useCallback((ids: string[]) => {
+    setSelectedIds(ids);
+  }, []);
+
+  const handleToggleSelect = useCallback((id: string) => {
+    setSelectedIds((current) => (current.includes(id) ? current.filter((x) => x !== id) : [...current, id]));
+  }, []);
+
   const handleAdd = useCallback(
     (page: number, x: number, y: number) => {
       if (objects.length >= MAX_OBJECTS) {
@@ -521,10 +550,10 @@ export function EditorWorkspace() {
       const id = newId("text");
       const position = clampPosition(x, y, sizes[page - 1]);
       apply((list) => [...list, newTextObject(id, page, position.x, position.y)]);
-      setSelectedId(id);
+      setSelectedIds([id]);
       setTool("select");
       setNotice(null);
-      focusTextField();
+      focusTextField(true);
     },
     [apply, objects.length, sizes],
   );
@@ -553,7 +582,7 @@ export function EditorWorkspace() {
       const { w, h } = defaultImageSize(asset.width, asset.height, pageSize, asset.kind);
       const id = newId("image");
       apply((list) => [...list, newImageObject(id, page, asset, x - w / 2, y - h / 2, w, h)]);
-      setSelectedId(id);
+      setSelectedIds([id]);
       setTool("select");
       setPendingId(null);
       setNotice(null);
@@ -574,7 +603,7 @@ export function EditorWorkspace() {
         return;
       }
       apply((list) => [...list, shape]);
-      setSelectedId(id);
+      setSelectedIds([id]);
       setNotice(null);
     },
     [apply, drawStyle, objects],
@@ -588,7 +617,7 @@ export function EditorWorkspace() {
       }
       const id = newId("mark");
       apply((list) => [...list, newMarkupObject(id, page, kind, rects, markColors[kind])]);
-      setSelectedId(id);
+      setSelectedIds([id]);
       setNotice(null);
     },
     [apply, markColors, objects],
@@ -609,7 +638,7 @@ export function EditorWorkspace() {
       }
       const ids = groups.map(() => newId("redact"));
       apply((list) => [...list, ...groups.map((group, index) => newRedactObject(ids[index], page, group))]);
-      setSelectedId(ids[0]);
+      setSelectedIds([ids[0]]);
       setNotice(null);
     },
     [apply, objects],
@@ -636,7 +665,7 @@ export function EditorWorkspace() {
       }
       const ids = groups.map(() => newId("redact"));
       apply((list) => [...list, ...groups.map((group, index) => newRedactObject(ids[index], group.page, group.rects))]);
-      setSelectedId(null);
+      setSelectedIds([]);
       setTool("select");
       setFindOpen(false);
       setNotice(
@@ -667,19 +696,19 @@ export function EditorWorkspace() {
           Math.abs(obj.rect[3] - line.rect[3]) < 2,
       );
       if (existing) {
-        setSelectedId(existing.id);
+        setSelectedIds([existing.id]);
         setTool("select");
         setNotice(null);
-        focusTextField();
+        focusTextField(false);
         return;
       }
       const id = newId("replace");
       const replacement = makeLineEdit(id, page, line);
       apply((list) => [...list, replacement]);
-      setSelectedId(id);
+      setSelectedIds([id]);
       setTool("select");
       setNotice(null);
-      focusTextField();
+      focusTextField(false);
     },
     [apply, objects],
   );
@@ -695,44 +724,85 @@ export function EditorWorkspace() {
       const ny = Math.min(Math.max(y - NOTE_SIZE / 2, 0), Math.max(pageSize.height - NOTE_SIZE, 0));
       const id = newId("note");
       apply((list) => [...list, newNoteObject(id, page, nx, ny)]);
-      setSelectedId(id);
+      setSelectedIds([id]);
       setTool("select");
       setNotice(null);
-      focusTextField();
+      focusTextField(false);
     },
     [apply, objects, sizes],
   );
 
-  const handleCommit = useCallback(
-    (updated: EditObject) =>
+  const handleCommitMany = useCallback(
+    (updated: EditObject[]) => {
+      if (updated.length === 0) return;
+      const map = new Map(updated.map((object) => [object.id, object]));
       apply((list) =>
-        list.some((object) => object === updated) ? list : list.map((object) => (object.id === updated.id ? updated : object)),
-      ),
+        list.some((object) => map.get(object.id) === object)
+          ? list
+          : list.map((object) => map.get(object.id) ?? object),
+      );
+    },
     [apply],
+  );
+
+  const handleCommit = useCallback(
+    (updated: EditObject) => handleCommitMany([updated]),
+    [handleCommitMany],
   );
 
   const handleNudge = useCallback(
     (id: string, dx: number, dy: number) => {
-      const object = objects.find((entry) => entry.id === id);
-      if (!object || object.locked) return;
-      const moved = translateObject(object, dx, dy, sizes[object.page - 1]);
-      if (moved === object) return;
-      apply((list) => list.map((entry) => (entry.id === id ? moved : entry)), `move:${id}`);
+      const isMulti = selectedIds.length > 1 && selectedIds.includes(id);
+      const targets = isMulti
+        ? objects.filter((entry) => selectedIds.includes(entry.id) && !entry.locked)
+        : objects.filter((entry) => entry.id === id && !entry.locked);
+      if (targets.length === 0) return;
+      const map = new Map<string, EditObject>();
+      for (const object of targets) {
+        const moved = translateObject(object, dx, dy, sizes[object.page - 1]);
+        if (moved !== object) map.set(object.id, moved);
+      }
+      if (map.size === 0) return;
+      const key = isMulti ? `move:${targets.map((t) => t.id).sort().join(",")}` : `move:${id}`;
+      apply((list) => list.map((entry) => map.get(entry.id) ?? entry), key);
     },
-    [apply, objects, sizes],
+    [apply, objects, selectedIds, sizes],
+  );
+
+  const handleDeleteMany = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const targets = objects.filter((entry) => ids.includes(entry.id));
+      if (targets.length === 0) return;
+      const unlocked = targets.filter((entry) => !entry.locked);
+      const lockedCount = targets.length - unlocked.length;
+      if (unlocked.length === 0) {
+        setNotice("These objects are locked. Unlock them before deleting.");
+        return;
+      }
+      if (lockedCount > 0) {
+        setNotice(`Deleted ${unlocked.length} object${unlocked.length === 1 ? "" : "s"}. ${lockedCount} locked object${lockedCount === 1 ? "" : "s"} left untouched.`);
+      }
+      const unlockedIds = new Set(unlocked.map((entry) => entry.id));
+      apply((list) => {
+        let next = list;
+        for (const id of unlockedIds) next = removeObject(next, id);
+        return next;
+      });
+      setSelectedIds((current) => current.filter((id) => !unlockedIds.has(id)));
+    },
+    [apply, objects],
   );
 
   const handleDelete = useCallback(
     (id: string) => {
-      const target = objects.find((entry) => entry.id === id);
-      if (target?.locked) {
-        setNotice("This object is locked. Unlock it before deleting.");
-        return;
+      if (selectedIds.length > 1 && selectedIds.includes(id)) {
+        handleDeleteMany(selectedIds);
+      } else {
+        handleDeleteMany([id]);
       }
-      apply((list) => removeObject(list, id));
-      setSelectedId(null);
     },
-    [apply, objects],
+    [handleDeleteMany, selectedIds],
   );
 
   const handleErase = useCallback(
@@ -741,54 +811,119 @@ export function EditorWorkspace() {
       if (target?.locked) return;
       if (fresh) eraseRun.current += 1;
       apply((list) => removeObject(list, id), `erase:${eraseRun.current}`);
-      setSelectedId((current) => (current === id ? null : current));
+      setSelectedIds((current) => current.filter((x) => x !== id));
     },
     [apply, objects],
   );
 
-  const handleDuplicate = useCallback(
-    (id: string) => {
-      const source = objects.find((entry) => entry.id === id);
-      if (!source) return;
-      if (objects.length >= MAX_OBJECTS) {
+  const handleDuplicateMany = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const sources = objects.filter((entry) => ids.includes(entry.id));
+      if (sources.length === 0) return;
+      if (objects.length + sources.length > MAX_OBJECTS) {
         setNotice(`You can add up to ${MAX_OBJECTS} items.`);
         return;
       }
-      if (
-        source.type === "image" &&
-        objects.filter((entry) => entry.type === "image").length >= MAX_IMAGE_OBJECTS
-      ) {
+      const existingImages = objects.filter((entry) => entry.type === "image").length;
+      const newImages = sources.filter((entry) => entry.type === "image").length;
+      if (existingImages + newImages > MAX_IMAGE_OBJECTS) {
         setNotice(`You can place up to ${MAX_IMAGE_OBJECTS} images and signatures.`);
         return;
       }
-      const prefix = source.type === "text" ? "text" : source.type;
-      const copy = duplicateObject(source, newId(prefix), sizes[source.page - 1]);
-      apply((list) => [...list, copy]);
-      setSelectedId(copy.id);
+      const copies: EditObject[] = [];
+      for (const source of sources) {
+        const prefix = source.type === "text" ? "text" : source.type;
+        copies.push(duplicateObject(source, newId(prefix), sizes[source.page - 1]));
+      }
+      apply((list) => [...list, ...copies]);
+      setSelectedIds(copies.map((copy) => copy.id));
       setNotice(null);
     },
     [apply, objects, sizes],
   );
 
+  const handleDuplicate = useCallback(
+    (id: string) => {
+      if (selectedIds.length > 1 && selectedIds.includes(id)) {
+        handleDuplicateMany(selectedIds);
+      } else {
+        handleDuplicateMany([id]);
+      }
+    },
+    [handleDuplicateMany, selectedIds],
+  );
+
+  const handleBringToFrontMany = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      apply((list) => {
+        const selected = list.filter((entry) => idSet.has(entry.id));
+        const rest = list.filter((entry) => !idSet.has(entry.id));
+        return [...rest, ...selected];
+      });
+    },
+    [apply],
+  );
+
   const handleBringToFront = useCallback(
     (id: string) => {
-      apply((list) => bringToFront(list, id));
+      if (selectedIds.length > 1 && selectedIds.includes(id)) {
+        handleBringToFrontMany(selectedIds);
+      } else {
+        handleBringToFrontMany([id]);
+      }
+    },
+    [handleBringToFrontMany, selectedIds],
+  );
+
+  const handleSendToBackMany = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      apply((list) => {
+        const selected = list.filter((entry) => idSet.has(entry.id));
+        const rest = list.filter((entry) => !idSet.has(entry.id));
+        return [...selected, ...rest];
+      });
     },
     [apply],
   );
 
   const handleSendToBack = useCallback(
     (id: string) => {
-      apply((list) => sendToBack(list, id));
+      if (selectedIds.length > 1 && selectedIds.includes(id)) {
+        handleSendToBackMany(selectedIds);
+      } else {
+        handleSendToBackMany([id]);
+      }
     },
-    [apply],
+    [handleSendToBackMany, selectedIds],
+  );
+
+  const handleToggleLockMany = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const targets = objects.filter((entry) => ids.includes(entry.id));
+      if (targets.length === 0) return;
+      const allLocked = targets.every((entry) => entry.locked);
+      const nextLocked = !allLocked;
+      const idSet = new Set(ids);
+      apply((list) => list.map((entry) => (idSet.has(entry.id) ? ({ ...entry, locked: nextLocked } as EditObject) : entry)));
+    },
+    [apply, objects],
   );
 
   const handleToggleLock = useCallback(
     (id: string) => {
-      apply((list) => toggleLockObject(list, id));
+      if (selectedIds.length > 1 && selectedIds.includes(id)) {
+        handleToggleLockMany(selectedIds);
+      } else {
+        handleToggleLockMany([id]);
+      }
     },
-    [apply],
+    [handleToggleLockMany, selectedIds],
   );
 
   function changeSelected(patch: ObjectPatch, key: string) {
@@ -801,6 +936,30 @@ export function EditorWorkspace() {
 
   const doUndo = useCallback(() => setEditor((state) => ({ history: undo(state.history), lastKey: null })), []);
   const doRedo = useCallback(() => setEditor((state) => ({ history: redo(state.history), lastKey: null })), []);
+
+  function switchMode(next: WorkspaceMode) {
+    setMode(next);
+    if (next === "pages") {
+      setSidebarOpen(true);
+      setTool("select");
+    } else if (next === "annotate") {
+      if (!["highlight", "underline", "strikeout", "note"].includes(tool)) {
+        setTool("highlight");
+      }
+    } else if (next === "sign") {
+      setSignatureOpen(true);
+    } else if (next === "watermark") {
+      setStampOpen(true);
+    } else if (next === "redact") {
+      setTool("redact");
+    } else if (next === "protect") {
+      setProtectOpen(true);
+    } else if (next === "edit") {
+      if (tool === "redact" || ["highlight", "underline", "strikeout", "note"].includes(tool)) {
+        setTool("select");
+      }
+    }
+  }
 
   useEffect(() => {
     keyHandlerRef.current = (event) => {
@@ -817,20 +976,20 @@ export function EditorWorkspace() {
         } else if (key === "y" || (key === "z" && event.shiftKey)) {
           event.preventDefault();
           doRedo();
-        } else if (key === "d" && selectedId) {
+        } else if (key === "d" && selectedIds.length > 0) {
           event.preventDefault();
-          handleDuplicate(selectedId);
+          handleDuplicateMany(selectedIds);
         }
         return;
       }
       if (typing || inObject) return;
       if (event.key === "Escape") {
-        setSelectedId(null);
+        setSelectedIds([]);
         setTool("select");
         setPendingId(null);
-      } else if ((event.key === "Delete" || event.key === "Backspace") && selectedId && !busy) {
+      } else if ((event.key === "Delete" || event.key === "Backspace") && selectedIds.length > 0 && !busy) {
         event.preventDefault();
-        handleDelete(selectedId);
+        handleDeleteMany(selectedIds);
       }
     };
   });
@@ -853,8 +1012,9 @@ export function EditorWorkspace() {
 
   function resetEditor() {
     setEditor(INITIAL);
-    setSelectedId(null);
+    setSelectedIds([]);
     setTool("select");
+    setMode("edit");
     setPreview(null);
     setView({ kind: "fit-width" });
     setScrollTop(0);
@@ -975,43 +1135,9 @@ export function EditorWorkspace() {
     choose("ellipse", "Ellipse", "Hold Shift for a circle", Circle),
     choose("pen", "Freehand pen", "", Pencil),
   ];
-  const markItems: MenuItem[] = [
-    choose("highlight", "Highlight", "Saved as a real PDF annotation", Highlighter),
-    choose("underline", "Underline", "", Underline),
-    choose("strikeout", "Strikethrough", "", Strikethrough),
-    choose("note", "Sticky note", "Click a page, then type the comment", StickyNote),
-  ];
-  const redactItems: MenuItem[] = [
-    choose("redact", "Redact an area", "Drag a box. Removed from the saved file for good", EyeOff),
-    {
-      key: "find",
-      label: "Find and redact text",
-      hint: "Search every page for a word, email or number",
-      icon: Search,
-      onSelect: () => setFindOpen(true),
-    },
-  ];
   const insertItems: MenuItem[] = [
     { key: "image", label: "Image", hint: "PNG, JPG or WebP", icon: ImagePlus, onSelect: () => imageInputRef.current?.click() },
     { key: "signature", label: "Signature", hint: "Draw, type or upload", icon: FileSignature, onSelect: () => setSignatureOpen(true) },
-  ];
-  const documentItems: MenuItem[] = [
-    {
-      key: "stamps",
-      label: "Watermark and page numbers",
-      hint: "Added to every page when you save",
-      icon: Stamp,
-      active: stamping,
-      onSelect: () => setStampOpen(true),
-    },
-    {
-      key: "password",
-      label: "Protect with a password",
-      hint: "Encrypts the saved file",
-      icon: Lock,
-      active: protecting,
-      onSelect: () => setProtectOpen(true),
-    },
   ];
 
   return (
@@ -1065,75 +1191,80 @@ export function EditorWorkspace() {
               fullscreen ? "h-screen" : "h-[calc(100dvh-11rem)] min-h-[32rem] rounded-2xl shadow-card",
             )}
           >
-            {/* ── TOP BAR ────────────────────────────────────────────── */}
-            <div role="toolbar" aria-label="Editor tools" className="flex items-start gap-2 border-b border-border bg-surface px-3 py-1.5 text-foreground">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-                {/* ── FILE CHIP ── */}
-                {file && (
-                  <>
+            <header className="flex items-center gap-2 border-b border-border bg-surface px-3 py-1.5 text-foreground">
+              {file && (
+                <button
+                  type="button"
+                  onClick={changeFile}
+                  disabled={busy}
+                  title={`${file.name} — click to change file`}
+                  aria-label={`Change file (currently ${file.name})`}
+                  className={cn(
+                    "flex min-h-9 max-w-[210px] shrink-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors",
+                    "hover:bg-zinc-100 disabled:pointer-events-none disabled:opacity-40 dark:hover:bg-white/10"
+                  )}
+                >
+                  <FileText className="h-4 w-4 shrink-0 text-accent-text" aria-hidden />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate text-xs font-semibold leading-tight text-foreground">
+                      {file.name}
+                    </span>
+                    <span className="flex items-center gap-1 text-[10px] leading-tight text-muted">
+                      {hasUnsaved && <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />}
+                      <span className="truncate tabular-nums">
+                        {hasUnsaved ? "Unsaved · " : ""}
+                        {doc.pageCount} page{doc.pageCount === 1 ? "" : "s"}
+                        {selectedIds.length > 1 ? ` · ${selectedIds.length} selected` : ""}
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              )}
+
+              <Divider />
+
+              <nav
+                aria-label="Workspace mode"
+                className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto rounded-xl border border-border bg-surface-2 p-1"
+              >
+                {MODES.map((entry) => {
+                  const active = mode === entry.id;
+                  const Icon = entry.icon;
+                  return (
                     <button
+                      key={entry.id}
                       type="button"
-                      onClick={changeFile}
+                      aria-pressed={active}
+                      onClick={() => switchMode(entry.id)}
                       disabled={busy}
-                      title={`${file.name} — click to change file`}
-                      aria-label={`Change file (currently ${file.name})`}
                       className={cn(
-                        "flex min-h-9 max-w-[200px] shrink-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors",
-                        "hover:bg-zinc-100 disabled:pointer-events-none disabled:opacity-40 dark:hover:bg-white/10"
+                        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
+                        active
+                          ? "bg-surface text-foreground shadow-sm ring-1 ring-border font-semibold"
+                          : "text-muted hover:bg-surface/60 hover:text-foreground"
                       )}
                     >
-                      <FileText className="h-4 w-4 shrink-0 text-accent-text" aria-hidden />
-                      <span className="flex min-w-0 flex-col">
-                        <span className="truncate text-xs font-semibold leading-tight text-foreground">
-                          {file.name}
-                        </span>
-                        <span className="flex items-center gap-1 text-[10px] leading-tight text-muted">
-                          {hasUnsaved && (
-                            <span
-                              aria-hidden
-                              className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
-                            />
-                          )}
-                          <span className="truncate tabular-nums">
-                            {hasUnsaved ? "Unsaved · " : ""}
-                            {doc.pageCount} page{doc.pageCount === 1 ? "" : "s"}
-                          </span>
-                        </span>
-                      </span>
+                      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                      <span>{entry.label}</span>
                     </button>
-                    <Divider />
-                  </>
-                )}
+                  );
+                })}
+              </nav>
 
-                <ToolbarButton label="Show or hide page thumbnails" text="Pages" pressed={sidebarOpen} onClick={() => setSidebarOpen((open) => !open)} />
-                <Divider />
-                <ToolbarButton label="Undo (Ctrl+Z)" text="Undo" onClick={doUndo} disabled={busy || !canUndo(editor.history)} />
-                <ToolbarButton label="Redo (Ctrl+Y)" text="Redo" onClick={doRedo} disabled={busy || !canRedo(editor.history)} />
-                <Divider />
-                <ToolbarButton label="Select and move" text="Select" pressed={tool === "select"} onClick={() => setTool("select")} disabled={busy} />
-                <ToolMenu label="Text" icon={Type} items={textItems} disabled={busy} tone="text-sky-400" />
-                <ToolMenu label="Draw" icon={Pencil} items={drawItems} disabled={busy} tone="text-emerald-400" />
-                <ToolMenu label="Mark up" icon={Highlighter} items={markItems} disabled={busy} tone="text-amber-400" />
-                <ToolMenu label="Redact" icon={EyeOff} items={redactItems} disabled={busy} tone="text-rose-400" />
-                <ToolMenu label="Insert" icon={ImagePlus} items={insertItems} disabled={busy} tone="text-violet-400" />
-                <ToolbarButton label="Eraser (removes marks you added)" text="Eraser" pressed={tool === "eraser"} onClick={() => setTool("eraser")} disabled={busy} />
-                <Divider />
-                <ToolMenu label="Document" icon={Stamp} items={documentItems} disabled={busy} tone="text-fuchsia-400" />
-                <input
-                  ref={imageInputRef}
-                  type="file"
-                  accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
-                  hidden
-                  onChange={(event) => void handleImagePicked(event)}
-                />
-              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <IconButton label="Undo (Ctrl+Z)" onClick={doUndo} disabled={busy || !canUndo(editor.history)}>
+                  <Undo2 className="h-4 w-4" aria-hidden />
+                </IconButton>
+                <IconButton label="Redo (Ctrl+Y)" onClick={doRedo} disabled={busy || !canRedo(editor.history)}>
+                  <Redo2 className="h-4 w-4" aria-hidden />
+                </IconButton>
 
-              {/* Right side: zoom + save */}
-              <div className="flex shrink-0 items-center gap-1 self-center">
+                <Divider />
+
                 <IconButton label="Zoom out" onClick={() => zoomBy(-1)}>
                   <ZoomOut className="h-4 w-4" aria-hidden />
                 </IconButton>
-                <span className="w-10 text-center text-sm font-medium tabular-nums" aria-live="polite">
+                <span className="w-10 text-center text-xs font-medium tabular-nums" aria-live="polite">
                   {zoomPercent}%
                 </span>
                 <IconButton label="Zoom in" onClick={() => zoomBy(1)}>
@@ -1153,7 +1284,9 @@ export function EditorWorkspace() {
                 >
                   <Maximize2 className="h-4 w-4" aria-hidden />
                 </IconButton>
+
                 <Divider />
+
                 <button
                   type="button"
                   onClick={save}
@@ -1173,6 +1306,210 @@ export function EditorWorkspace() {
                   {busy ? "Saving…" : "Save PDF"}
                 </button>
               </div>
+            </header>
+
+            <div
+              role="toolbar"
+              aria-label="Mode tools"
+              className="flex min-h-11 flex-wrap items-center gap-1.5 border-b border-border bg-surface-2/60 px-3 py-1"
+            >
+              {mode === "edit" && (
+                <>
+                  <ToolbarButton
+                    label="Show or hide page thumbnails"
+                    text="Pages"
+                    pressed={sidebarOpen}
+                    onClick={() => setSidebarOpen((open) => !open)}
+                  />
+                  <Divider />
+                  <ToolbarButton
+                    label="Select and move"
+                    text="Select"
+                    pressed={tool === "select"}
+                    onClick={() => setTool("select")}
+                    disabled={busy}
+                  />
+                  <ToolMenu label="Text" icon={Type} items={textItems} disabled={busy} tone="text-sky-400" />
+                  <ToolMenu label="Draw" icon={Pencil} items={drawItems} disabled={busy} tone="text-emerald-400" />
+                  <ToolMenu label="Insert" icon={ImagePlus} items={insertItems} disabled={busy} tone="text-violet-400" />
+                  <ToolbarButton
+                    label="Eraser (removes marks you added)"
+                    text="Eraser"
+                    pressed={tool === "eraser"}
+                    onClick={() => setTool("eraser")}
+                    disabled={busy}
+                  />
+                  <span className="ml-2 hidden text-xs text-muted md:inline">
+                    Drag on empty space to select multiple objects · Shift-click to add/remove.
+                  </span>
+                </>
+              )}
+
+              {mode === "pages" && (
+                <>
+                  <ToolbarButton
+                    label="Show or hide page thumbnails"
+                    text="Thumbnails"
+                    pressed={sidebarOpen}
+                    onClick={() => setSidebarOpen((open) => !open)}
+                  />
+                  <Divider />
+                  <IconButton label="Previous page" onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1}>
+                    <ChevronUp className="h-4 w-4" aria-hidden />
+                  </IconButton>
+                  <span className="px-1 text-xs tabular-nums text-muted">
+                    Page {currentPage} of {doc.pageCount}
+                  </span>
+                  <IconButton label="Next page" onClick={() => goToPage(currentPage + 1)} disabled={currentPage >= doc.pageCount}>
+                    <ChevronDown className="h-4 w-4" aria-hidden />
+                  </IconButton>
+                  <span className="ml-2 hidden text-xs text-muted md:inline">
+                    Click a thumbnail to jump to a page.
+                  </span>
+                </>
+              )}
+
+              {mode === "annotate" && (
+                <>
+                  <ToolbarButton
+                    label="Highlight"
+                    text="Highlight"
+                    pressed={tool === "highlight"}
+                    onClick={() => setTool("highlight")}
+                    disabled={busy}
+                  />
+                  <ToolbarButton
+                    label="Underline"
+                    text="Underline"
+                    pressed={tool === "underline"}
+                    onClick={() => setTool("underline")}
+                    disabled={busy}
+                  />
+                  <ToolbarButton
+                    label="Strikethrough"
+                    text="Strikeout"
+                    pressed={tool === "strikeout"}
+                    onClick={() => setTool("strikeout")}
+                    disabled={busy}
+                  />
+                  <Divider />
+                  <ToolbarButton
+                    label="Sticky note"
+                    text="Note"
+                    pressed={tool === "note"}
+                    onClick={() => setTool("note")}
+                    disabled={busy}
+                  />
+                  <span className="ml-2 hidden text-xs text-muted md:inline">
+                    Drag over text to mark it up, or click to place a sticky note.
+                  </span>
+                </>
+              )}
+
+              {mode === "sign" && (
+                <>
+                  <ToolbarButton
+                    label="Signature"
+                    text="Signature"
+                    onClick={() => setSignatureOpen(true)}
+                    disabled={busy}
+                  />
+                  <ToolbarButton
+                    label="Image"
+                    text="Image"
+                    onClick={() => imageInputRef.current?.click()}
+                    disabled={busy}
+                  />
+                  <span className="ml-2 hidden text-xs text-muted md:inline">
+                    Draw, type or upload a signature, then click on the page to place it.
+                  </span>
+                </>
+              )}
+
+              {mode === "watermark" && (
+                <>
+                  <ToolbarButton
+                    label="Watermark and page numbers"
+                    text="Watermark & numbers"
+                    pressed={stamping}
+                    onClick={() => setStampOpen(true)}
+                    disabled={busy}
+                  />
+                  {stamping && (
+                    <>
+                      <span className="ml-2 text-xs text-muted">{describeStamps(stamps)}</span>
+                      <button
+                        type="button"
+                        onClick={() => setStamps(NO_STAMPS)}
+                        disabled={busy}
+                        className="text-xs text-muted underline-offset-2 hover:underline disabled:opacity-50"
+                      >
+                        Remove
+                      </button>
+                    </>
+                  )}
+                  {!stamping && (
+                    <span className="ml-2 hidden text-xs text-muted md:inline">
+                      Add text or page numbers to every page when you save.
+                    </span>
+                  )}
+                </>
+              )}
+
+              {mode === "redact" && (
+                <>
+                  <ToolbarButton
+                    label="Redact an area"
+                    text="Redact area"
+                    pressed={tool === "redact"}
+                    onClick={() => setTool("redact")}
+                    disabled={busy}
+                  />
+                  <Divider />
+                  <ToolbarButton
+                    label="Find and redact text"
+                    text="Find & redact"
+                    onClick={() => setFindOpen(true)}
+                    disabled={busy}
+                  />
+                  <span className="ml-2 hidden text-xs text-muted md:inline">
+                    Drag over what must be hidden. Removed permanently and painted black on save.
+                  </span>
+                </>
+              )}
+
+              {mode === "protect" && (
+                <>
+                  <ToolbarButton
+                    label="Protect with a password"
+                    text="Set password"
+                    pressed={protecting}
+                    onClick={() => setProtectOpen(true)}
+                    disabled={busy}
+                  />
+                  {protecting && (
+                    <button
+                      type="button"
+                      onClick={() => setPassword(null)}
+                      disabled={busy}
+                      className="ml-2 text-xs text-muted underline-offset-2 hover:underline disabled:opacity-50"
+                    >
+                      Remove password
+                    </button>
+                  )}
+                  <span className="ml-2 hidden text-xs text-muted md:inline">
+                    Encrypt the saved PDF so a password is needed to open it.
+                  </span>
+                </>
+              )}
+
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                hidden
+                onChange={(event) => void handleImagePicked(event)}
+              />
             </div>
 
             <div aria-live="polite">
@@ -1246,7 +1583,7 @@ export function EditorWorkspace() {
                         scale={scale}
                         objects={shownObjects.filter((object) => object.page === page)}
                         assets={assets}
-                        selectedId={selectedId}
+                        selectedIds={selectedIds.filter((id) => shownObjects.some((o) => o.id === id && o.page === page))}
                         tool={tool}
                         drawStyle={drawStyle}
                         redactSnap={redactSnap}
@@ -1258,9 +1595,12 @@ export function EditorWorkspace() {
                         onCreateRedaction={handleCreateRedaction}
                         onEditLine={handleEditLine}
                         onCreate={handleCreate}
-                        onSelect={setSelectedId}
+                        onSelect={handleSelect}
+                        onSelectMany={handleSelectMany}
+                        onToggleSelect={handleToggleSelect}
                         onPreview={setPreview}
                         onCommit={handleCommit}
+                        onCommitMany={handleCommitMany}
                         onNudge={handleNudge}
                         onDelete={handleDelete}
                         onDuplicate={handleDuplicate}
@@ -1268,7 +1608,7 @@ export function EditorWorkspace() {
                         onSendToBack={handleSendToBack}
                         onToggleLock={handleToggleLock}
                         onErase={handleErase}
-                        onEditText={focusTextField}
+                        onEditText={() => focusTextField(false)}
                       />
                     </div>
                   ))}
@@ -1278,6 +1618,7 @@ export function EditorWorkspace() {
               <PropertiesPanel
                 tool={tool}
                 selected={selected}
+                selectedCount={selectedIds.length}
                 drawStyle={drawStyle}
                 onDrawStyle={(patch) => setDrawStyle((style) => ({ ...style, ...patch }))}
                 textBoxCount={counts.text}
@@ -1293,11 +1634,14 @@ export function EditorWorkspace() {
                 disabled={busy}
                 onChange={changeSelected}
                 onReplace={replaceSelected}
-                onDelete={() => selectedId && handleDelete(selectedId)}
+                onDuplicate={() => handleDuplicateMany(selectedIds)}
+                onBringToFront={() => handleBringToFrontMany(selectedIds)}
+                onSendToBack={() => handleSendToBackMany(selectedIds)}
+                onToggleLock={() => handleToggleLockMany(selectedIds)}
+                onDelete={() => handleDeleteMany(selectedIds)}
               />
             </div>
 
-            {/* ── STATUS BAR ─────────────────────────────────────────── */}
             <footer
               aria-label="Document status"
               className="flex h-9 shrink-0 items-center gap-3 border-t border-border bg-surface px-3 text-xs text-muted"
@@ -1338,7 +1682,9 @@ export function EditorWorkspace() {
               <span aria-hidden className="hidden h-4 w-px bg-border sm:block" />
 
               <span className="hidden truncate sm:inline">
-                {TOOL_LABELS[tool] ?? "Select and move"}
+                {selectedIds.length > 1
+                  ? `${selectedIds.length} objects selected`
+                  : TOOL_LABELS[tool] ?? "Select and move"}
               </span>
 
               {hasUnsaved && (

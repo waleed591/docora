@@ -71,11 +71,18 @@ const DRAW_KIND: Partial<Record<Tool, ShapeDraft["kind"]>> = {
 };
 
 interface MoveDrag {
-  object: EditObject;
+  objects: EditObject[];
+  primary: EditObject;
   pointerId: number;
   startX: number;
   startY: number;
   moved: boolean;
+}
+
+interface MarqueeDrag {
+  pointerId: number;
+  start: Point;
+  additive: boolean;
 }
 
 interface HandleDrag {
@@ -184,7 +191,7 @@ interface Props {
   scale: number;
   objects: readonly EditObject[];
   assets: Readonly<Record<string, Asset>>;
-  selectedId: string | null;
+  selectedIds: readonly string[];
   tool: Tool;
   drawStyle: DrawStyle;
   redactSnap: boolean;
@@ -197,8 +204,11 @@ interface Props {
   onEditLine: (page: number, line: EditableLine) => void;
   onCreate: (draft: ShapeDraft) => void;
   onSelect: (id: string | null) => void;
-  onPreview: (object: EditObject | null) => void;
+  onSelectMany: (ids: string[]) => void;
+  onToggleSelect: (id: string) => void;
+  onPreview: (updates: Record<string, EditObject> | null) => void;
   onCommit: (object: EditObject) => void;
+  onCommitMany: (updated: EditObject[]) => void;
   onNudge: (id: string, dx: number, dy: number) => void;
   onDelete: (id: string) => void;
   onDuplicate: (id: string) => void;
@@ -216,7 +226,7 @@ export function PageView({
   scale,
   objects,
   assets,
-  selectedId,
+  selectedIds,
   tool,
   drawStyle,
   redactSnap,
@@ -229,8 +239,11 @@ export function PageView({
   onEditLine,
   onCreate,
   onSelect,
+  onSelectMany,
+  onToggleSelect,
   onPreview,
   onCommit,
+  onCommitMany,
   onNudge,
   onDelete,
   onDuplicate,
@@ -243,6 +256,7 @@ export function PageView({
   const pageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const moveRef = useRef<MoveDrag | null>(null);
+  const marqueeRef = useRef<MarqueeDrag | null>(null);
   const handleRef = useRef<HandleDrag | null>(null);
   const imageHandleRef = useRef<ImageDrag | null>(null);
   const drawRef = useRef<DrawState | null>(null);
@@ -252,6 +266,7 @@ export function PageView({
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<ShapeDraft | null>(null);
   const [markDraft, setMarkDraft] = useState<MarkDraft | null>(null);
+  const [marqueeRect, setMarqueeRect] = useState<Rect4 | null>(null);
   const [textBoxes, setTextBoxes] = useState<TextBox[] | null>(null);
   const [lines, setLines] = useState<EditableLine[] | null>(null);
 
@@ -277,11 +292,24 @@ export function PageView({
       !isAnnotation(object),
   );
   const texts = objects.filter((object): object is TextObject => object.type === "text");
-  const selectedObject = drawn.find((object) => object.id === selectedId) ?? null;
+
+  const selectedId = selectedIds.length === 1 ? selectedIds[0] : null;
+  const selectedObjects = objects.filter((object) => selectedIds.includes(object.id));
+  const singleSelected = selectedIds.length === 1 ? selectedObjects[0] ?? null : null;
+  const selectedObject =
+    singleSelected && drawn.some((object) => object.id === singleSelected.id) ? (singleSelected as DrawnObject) : null;
   const selectedShape: ShapeObject | null = selectedObject && selectedObject.type !== "image" ? selectedObject : null;
   const selectedImage: ImageObject | null = selectedObject && selectedObject.type === "image" ? selectedObject : null;
-  const selectedAny = objects.find((object) => object.id === selectedId) ?? null;
-  const selectedBounds = selectedAny ? boundsOfObject(selectedAny) : null;
+  const selectedBounds: Rect4 | null =
+    selectedObjects.length > 0
+      ? selectedObjects.reduce<Rect4>(
+          (acc, object) => {
+            const b = boundsOfObject(object);
+            return [Math.min(acc[0], b[0]), Math.min(acc[1], b[1]), Math.max(acc[2], b[2]), Math.max(acc[3], b[3])];
+          },
+          [Infinity, Infinity, -Infinity, -Infinity],
+        )
+      : null;
   const draftObject = useMemo(() => (draft ? makeShape("draft", draft, drawStyle, false) : null), [draft, drawStyle]);
 
   useEffect(() => {
@@ -388,6 +416,7 @@ export function PageView({
     if (disabled || event.button !== 0) return;
     event.stopPropagation();
     event.preventDefault();
+
     if (tool === "eraser") {
       if (object.locked) {
         onSelect(object.id);
@@ -397,11 +426,34 @@ export function PageView({
       onErase(object.id, true);
       return;
     }
+
+    if (tool === "select" && event.shiftKey) {
+      onToggleSelect(object.id);
+      return;
+    }
+
+    const alreadySelected = selectedIds.includes(object.id);
+    if (!alreadySelected || selectedIds.length <= 1) {
+      onSelect(object.id);
+    }
+
     event.currentTarget.focus();
-    onSelect(object.id);
     if (object.locked) return;
     if (object.type === "markup" || object.type === "redact") return;
-    moveRef.current = { object, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, moved: false };
+
+    const movingObjects =
+      tool === "select" && alreadySelected && selectedIds.length > 1
+        ? objects.filter((entry) => selectedIds.includes(entry.id) && !entry.locked)
+        : [object];
+
+    moveRef.current = {
+      objects: movingObjects,
+      primary: object,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+    };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
@@ -412,7 +464,12 @@ export function PageView({
     const dy = event.clientY - drag.startY;
     if (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
     drag.moved = true;
-    onPreview(translateObject(drag.object, dx / scale, dy / scale, size));
+    const updates: Record<string, EditObject> = {};
+    for (const object of drag.objects) {
+      const moved = translateObject(object, dx / scale, dy / scale, size);
+      if (moved !== object) updates[object.id] = moved;
+    }
+    if (Object.keys(updates).length > 0) onPreview(updates);
   }
 
   function endMove(event: React.PointerEvent<HTMLElement | SVGElement>, commit: boolean) {
@@ -422,7 +479,13 @@ export function PageView({
     if (commit && drag.moved) {
       const dx = (event.clientX - drag.startX) / scale;
       const dy = (event.clientY - drag.startY) / scale;
-      onCommit(translateObject(drag.object, dx, dy, size));
+      const updated = drag.objects
+        .map((object) => translateObject(object, dx, dy, size))
+        .filter((object, index) => object !== drag.objects[index]);
+      if (updated.length > 0) {
+        if (updated.length === 1) onCommit(updated[0]);
+        else onCommitMany(updated);
+      }
     }
     onPreview(null);
   }
@@ -486,7 +549,10 @@ export function PageView({
     if (!drag || drag.pointerId !== event.pointerId) return;
     const point = pointFrom(event);
     const subject = drag.object;
-    if (point && subject.type !== "freehand") onPreview(moveHandle(subject, drag.handle, point[0], point[1], size));
+    if (point && subject.type !== "freehand") {
+      const updated = moveHandle(subject, drag.handle, point[0], point[1], size);
+      if (updated !== subject) onPreview({ [subject.id]: updated });
+    }
   }
 
   function endHandle(event: React.PointerEvent<SVGElement>, commit: boolean) {
@@ -518,7 +584,10 @@ export function PageView({
     const drag = imageHandleRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const point = pointFrom(event);
-    if (point) onPreview(nextImage(drag, point, event.shiftKey));
+    if (point) {
+      const updated = nextImage(drag, point, event.shiftKey);
+      if (updated !== drag.object) onPreview({ [drag.object.id]: updated });
+    }
   }
 
   function endImageHandle(event: React.PointerEvent<SVGElement>, commit: boolean) {
@@ -564,6 +633,14 @@ export function PageView({
       onPlaceNote(pageNumber, point[0], point[1]);
       return;
     }
+    if (tool === "select") {
+      marqueeRef.current = { pointerId: event.pointerId, start: point, additive: event.shiftKey };
+      setMarqueeRect([point[0], point[1], point[0], point[1]]);
+      if (!event.shiftKey) onSelectMany([]);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      return;
+    }
     if (markKind) {
       markRef.current = { pointerId: event.pointerId, kind: markKind, start: point };
       setMarkDraft({ rect: [point[0], point[1], point[0], point[1]], redact: markKind === "redact" });
@@ -584,6 +661,12 @@ export function PageView({
   }
 
   function handleBackgroundPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    const marquee = marqueeRef.current;
+    if (marquee && marquee.pointerId === event.pointerId) {
+      const point = pointFrom(event);
+      if (point) setMarqueeRect(normalizeRect(marquee.start[0], marquee.start[1], point[0], point[1]));
+      return;
+    }
     const mark = markRef.current;
     if (mark && mark.pointerId === event.pointerId) {
       const point = pointFrom(event);
@@ -604,6 +687,30 @@ export function PageView({
   }
 
   function handleBackgroundPointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    const marquee = marqueeRef.current;
+    if (marquee && marquee.pointerId === event.pointerId) {
+      marqueeRef.current = null;
+      setMarqueeRect(null);
+      const point = pointFrom(event) ?? marquee.start;
+      const rect = normalizeRect(marquee.start[0], marquee.start[1], point[0], point[1]);
+      const width = rect[2] - rect[0];
+      const height = rect[3] - rect[1];
+      if (width < DRAG_THRESHOLD_PX / scale && height < DRAG_THRESHOLD_PX / scale) {
+        if (!marquee.additive) onSelect(null);
+        return;
+      }
+      const matched = objects.filter((object) => {
+        const b = boundsOfObject(object);
+        return !(b[2] < rect[0] || b[0] > rect[2] || b[3] < rect[1] || b[1] > rect[3]);
+      });
+      const ids = matched.map((object) => object.id);
+      if (marquee.additive) {
+        onSelectMany(Array.from(new Set([...selectedIds, ...ids])));
+      } else {
+        onSelectMany(ids);
+      }
+      return;
+    }
     const mark = markRef.current;
     if (mark && mark.pointerId === event.pointerId) {
       markRef.current = null;
@@ -635,6 +742,10 @@ export function PageView({
   }
 
   function handleBackgroundPointerCancel(event: React.PointerEvent<HTMLDivElement>) {
+    if (marqueeRef.current?.pointerId === event.pointerId) {
+      marqueeRef.current = null;
+      setMarqueeRect(null);
+    }
     if (markRef.current?.pointerId === event.pointerId) {
       markRef.current = null;
       setMarkDraft(null);
@@ -654,13 +765,17 @@ export function PageView({
           ? "cursor-pointer"
           : "cursor-default";
 
+  const focusIfUnselected = (object: EditObject) => {
+    if (!selectedIds.includes(object.id)) onSelect(object.id);
+  };
+
   const annotationHandlers: AnnotationHandlers = {
     down: (event, object) => startMove(event, object),
     move: continueMove,
     up: endMove,
     enter: (event, object) => sweepOver(event, object),
     key: (event, object) => handleObjectKeyDown(event, object),
-    focus: (object) => onSelect(object.id),
+    focus: focusIfUnselected,
   };
 
   const redactionHandlers: RedactionHandlers = {
@@ -669,7 +784,7 @@ export function PageView({
     up: endMove,
     enter: (event, object) => sweepOver(event, object),
     key: (event, object) => handleObjectKeyDown(event, object),
-    focus: (object) => onSelect(object.id),
+    focus: focusIfUnselected,
   };
 
   const hitsOnTop = tool === "eraser";
@@ -722,7 +837,7 @@ export function PageView({
             role="button"
             tabIndex={shapeInteractive ? 0 : -1}
             aria-label={describeObject(object, pageNumber, assets)}
-            aria-pressed={object.id === selectedId}
+            aria-pressed={selectedIds.includes(object.id)}
             style={{ outline: "none" }}
             onPointerDown={(event) => startMove(event, object)}
             onPointerMove={continueMove}
@@ -730,7 +845,7 @@ export function PageView({
             onPointerCancel={(event) => endMove(event, false)}
             onPointerEnter={(event) => sweepOver(event, object)}
             onKeyDown={(event) => handleObjectKeyDown(event, object)}
-            onFocus={() => onSelect(object.id)}
+            onFocus={() => focusIfUnselected(object)}
           >
             {object.type === "image" ? (
               <>
@@ -754,7 +869,7 @@ export function PageView({
 
       <div className="absolute inset-0 overflow-hidden" style={{ pointerEvents: "none" }}>
         {texts.map((object) => {
-          const selected = object.id === selectedId;
+          const selected = selectedIds.includes(object.id);
           const linesOfText = object.text.split("\n");
           const bars = object.underline
             ? underlineBars(
@@ -777,12 +892,16 @@ export function PageView({
               onPointerCancel={(event) => endMove(event, false)}
               onPointerEnter={(event) => sweepOver(event, object)}
               onKeyDown={(event) => handleObjectKeyDown(event, object)}
-              onFocus={() => onSelect(object.id)}
+              onFocus={() => focusIfUnselected(object)}
               onDoubleClick={() => onEditText()}
               className={cn(
                 "absolute select-none",
                 !textInteractive ? "cursor-default" : object.locked ? "cursor-pointer" : tool === "eraser" ? "cursor-pointer" : "cursor-move",
-                selected ? "outline outline-2 outline-offset-2 outline-blue-500" : "hover:outline hover:outline-1 hover:outline-offset-2 hover:outline-blue-400/60",
+                selected
+                  ? selectedIds.length > 1
+                    ? "outline outline-2 outline-dashed outline-offset-2 outline-blue-500"
+                    : "outline outline-2 outline-offset-2 outline-blue-500"
+                  : "hover:outline hover:outline-1 hover:outline-offset-2 hover:outline-blue-400/60",
               )}
               style={{
                 left: object.x * scale,
@@ -825,7 +944,7 @@ export function PageView({
       {/* Replacement text previews */}
       <div className="absolute inset-0 overflow-hidden" style={{ pointerEvents: "none" }}>
         {replaceTexts.map((object) => {
-          const selected = object.id === selectedId;
+          const selected = selectedIds.includes(object.id);
           const interactive = !disabled && (tool === "select" || tool === "eraser");
           const [x0, y0, x1, y1] = object.rect;
           const dx = object.dx ?? 0;
@@ -867,7 +986,7 @@ export function PageView({
                 onPointerUp={(event) => endMove(event, true)}
                 onPointerCancel={(event) => endMove(event, false)}
                 onKeyDown={(event) => handleObjectKeyDown(event, object)}
-                onFocus={() => interactive && onSelect(object.id)}
+                onFocus={() => interactive && focusIfUnselected(object)}
                 onDoubleClick={() => {
                   if (object.locked) return;
                   onSelect(object.id);
@@ -876,7 +995,9 @@ export function PageView({
                 className={cn(
                   "absolute rounded-sm",
                   selected
-                    ? "outline outline-2 outline-blue-500"
+                    ? selectedIds.length > 1
+                      ? "outline outline-2 outline-dashed outline-blue-500"
+                      : "outline outline-2 outline-blue-500"
                     : "outline outline-1 outline-dashed outline-blue-400/70",
                   interactive
                     ? object.locked
@@ -1003,13 +1124,58 @@ export function PageView({
         </svg>
       )}
 
-      {selectedAny && selectedBounds && tool === "select" && !disabled && (() => {
+      {tool === "select" && selectedObjects.length > 0 && (
+        <svg
+          className="pointer-events-none absolute left-0 top-0 overflow-visible"
+          width={size.width * scale}
+          height={size.height * scale}
+          viewBox={`0 0 ${size.width} ${size.height}`}
+        >
+          {selectedObjects.map((object) => {
+            const isSingleShapeOrImage =
+              selectedIds.length === 1 &&
+              ((selectedShape && selectedShape.id === object.id) || (selectedImage && selectedImage.id === object.id));
+            if (isSingleShapeOrImage) return null;
+            if (object.type === "text" || object.type === "replaceText") return null;
+            const b = boundsOfObject(object);
+            const pad = 2 / scale;
+            return (
+              <rect
+                key={`sel-outline-${object.id}`}
+                x={b[0] - pad}
+                y={b[1] - pad}
+                width={Math.max(1, b[2] - b[0] + pad * 2)}
+                height={Math.max(1, b[3] - b[1] + pad * 2)}
+                fill="none"
+                stroke="#3b82f6"
+                strokeWidth={1.5 / scale}
+                strokeDasharray={`${4 / scale} ${3 / scale}`}
+              />
+            );
+          })}
+        </svg>
+      )}
+
+      {marqueeRect && (
+        <div
+          className="pointer-events-none absolute z-20 rounded-[2px] border-[1.5px] border-blue-500 bg-blue-500/15"
+          style={{
+            left: marqueeRect[0] * scale,
+            top: marqueeRect[1] * scale,
+            width: (marqueeRect[2] - marqueeRect[0]) * scale,
+            height: (marqueeRect[3] - marqueeRect[1]) * scale,
+          }}
+        />
+      )}
+
+      {selectedObjects.length > 0 && selectedBounds && tool === "select" && !disabled && (() => {
         const [bx0, by0, bx1, by1] = selectedBounds;
         const centerX = ((bx0 + bx1) / 2) * scale;
         const topPx = by0 * scale;
         const placeBelow = topPx < 52;
         const yPx = placeBelow ? by1 * scale + 8 : topPx - 10;
-        const locked = Boolean(selectedAny.locked);
+        const locked = selectedObjects.every((object) => Boolean(object.locked));
+        const primaryId = selectedObjects[0].id;
         return (
           <div
             role="toolbar"
@@ -1024,9 +1190,9 @@ export function PageView({
           >
             <button
               type="button"
-              title="Duplicate"
+              title={selectedObjects.length > 1 ? "Duplicate selected" : "Duplicate"}
               aria-label="Duplicate"
-              onClick={() => onDuplicate(selectedAny.id)}
+              onClick={() => onDuplicate(primaryId)}
               className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/15 hover:text-white"
             >
               <Copy className="h-3.5 w-3.5" aria-hidden />
@@ -1035,7 +1201,7 @@ export function PageView({
               type="button"
               title="Bring to front"
               aria-label="Bring to front"
-              onClick={() => onBringToFront(selectedAny.id)}
+              onClick={() => onBringToFront(primaryId)}
               className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/15 hover:text-white"
             >
               <ArrowUpToLine className="h-3.5 w-3.5" aria-hidden />
@@ -1044,7 +1210,7 @@ export function PageView({
               type="button"
               title="Send to back"
               aria-label="Send to back"
-              onClick={() => onSendToBack(selectedAny.id)}
+              onClick={() => onSendToBack(primaryId)}
               className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/15 hover:text-white"
             >
               <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden />
@@ -1055,7 +1221,7 @@ export function PageView({
               title={locked ? "Unlock" : "Lock"}
               aria-label={locked ? "Unlock" : "Lock"}
               aria-pressed={locked}
-              onClick={() => onToggleLock(selectedAny.id)}
+              onClick={() => onToggleLock(primaryId)}
               className={cn(
                 "inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-white/15 hover:text-white",
                 locked ? "bg-amber-500/25 text-amber-300" : "text-zinc-200",
@@ -1069,7 +1235,7 @@ export function PageView({
               title={locked ? "Unlock before deleting" : "Delete"}
               aria-label="Delete"
               disabled={locked}
-              onClick={() => onDelete(selectedAny.id)}
+              onClick={() => onDelete(primaryId)}
               className="inline-flex h-7 w-7 items-center justify-center rounded-md text-rose-300 transition-colors hover:bg-rose-500/25 hover:text-rose-200 disabled:pointer-events-none disabled:opacity-40"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden />

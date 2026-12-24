@@ -485,11 +485,11 @@ def replace_text_spans(
             ))
             # Remove selected original spans without painting a black bar.
             for span in spans:
-                page.add_redact_annot(fitz.Rect(span["bbox"]), fill=None)
+                page.add_redact_annot(fitz.Rect(span["bbox"]), fill=False, cross_out=False)
             pages_touched.add(page_number)
 
         for page_num in pages_touched:
-            doc[page_num - 1].apply_redactions()
+            doc[page_num - 1].apply_redactions(images=0, graphics=0, text=0)
 
         for page_num, origin, text, font_code, size, color, dx, dy, union_rect, align, underline in inserts:
             page = doc[page_num - 1]
@@ -508,7 +508,8 @@ def replace_text_spans(
                     line_y = y + size * 0.12
                     page.draw_line((x, line_y), (x + text_width, line_y), color=color, width=max(0.5, size * 0.06))
             except Exception as exc:
-                logger.warning("insert_text failed on page %d: %s", page_num, exc)
+                logger.exception("insert_text failed on page %d", page_num)
+                raise AppError("text_replace_failed", "Replacement text could not be inserted. The PDF was not saved.", 422) from exc
 
         doc.save(str(output), garbage=4, deflate=True, incremental=False)
     finally:

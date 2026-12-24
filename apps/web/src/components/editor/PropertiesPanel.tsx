@@ -5,8 +5,12 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  ArrowDownToLine,
+  ArrowUpToLine,
   Bold,
+  Copy,
   Italic,
+  Lock,
   RotateCcw,
   RotateCw,
   Trash2,
@@ -680,6 +684,7 @@ function RedactionToolPanel({
 interface Props {
   tool: Tool;
   selected: EditObject | null;
+  selectedCount: number;
   drawStyle: DrawStyle;
   onDrawStyle: (patch: Partial<DrawStyle>) => void;
   textBoxCount: number;
@@ -695,12 +700,17 @@ interface Props {
   disabled: boolean;
   onChange: (patch: ObjectPatch, key: string) => void;
   onReplace: (updated: EditObject, key: string | null) => void;
+  onDuplicate: () => void;
+  onBringToFront: () => void;
+  onSendToBack: () => void;
+  onToggleLock: () => void;
   onDelete: () => void;
 }
 
 export function PropertiesPanel({
   tool,
   selected,
+  selectedCount,
   drawStyle,
   onDrawStyle,
   textBoxCount,
@@ -716,6 +726,10 @@ export function PropertiesPanel({
   disabled,
   onChange,
   onReplace,
+  onDuplicate,
+  onBringToFront,
+  onSendToBack,
+  onToggleLock,
   onDelete,
 }: Props) {
   const drawing = TOOL_NAMES[tool];
@@ -728,7 +742,40 @@ export function PropertiesPanel({
     >
       <h2 className="text-sm font-semibold">Properties</h2>
 
-      {selected ? (
+      {selectedCount > 1 ? (
+        <div className="mt-3 space-y-4">
+          <div>
+            <p className="text-sm font-medium">{selectedCount} objects selected</p>
+            <p className="mt-1 text-xs text-muted">
+              Drag any selected object to move them together. Shift-click to add or remove objects, or drag on empty canvas to select an area.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={onDuplicate} disabled={disabled} className={buttonStyles({ variant: "secondary", size: "sm" })}>
+              <Copy className="h-4 w-4" aria-hidden />
+              Duplicate
+            </button>
+            <button type="button" onClick={onBringToFront} disabled={disabled} className={buttonStyles({ variant: "secondary", size: "sm" })}>
+              <ArrowUpToLine className="h-4 w-4" aria-hidden />
+              Front
+            </button>
+            <button type="button" onClick={onSendToBack} disabled={disabled} className={buttonStyles({ variant: "secondary", size: "sm" })}>
+              <ArrowDownToLine className="h-4 w-4" aria-hidden />
+              Back
+            </button>
+            <button type="button" onClick={onToggleLock} disabled={disabled} className={buttonStyles({ variant: "secondary", size: "sm" })}>
+              <Lock className="h-4 w-4" aria-hidden />
+              Lock / Unlock
+            </button>
+          </div>
+
+          <button type="button" onClick={onDelete} disabled={disabled} className={cn(buttonStyles({ variant: "secondary", size: "sm" }), "w-full")}>
+            <Trash2 className="h-4 w-4" aria-hidden />
+            Delete selected
+          </button>
+        </div>
+      ) : selected ? (
         <div className="mt-3 space-y-4">
           {selected.locked && (
             <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
@@ -813,8 +860,8 @@ export function PropertiesPanel({
           {tool === "eraser" && <p>Click a mark you added to remove it, or hold the button and sweep across several. This only removes things you added.</p>}
           {tool === "select" && (
             <p>
-              Click something to change it. Drag it to move it, and drag the round handles to resize it (and to rotate an image). With it
-              selected, the arrow keys nudge it (hold Shift for bigger steps) and Delete removes it.
+              Click something to change it. Drag it to move it, and drag the round handles to resize it (and to rotate an image). Drag on
+              empty canvas to select multiple objects, or Shift-click to add or remove objects.
             </p>
           )}
           <p>
